@@ -98,6 +98,7 @@ extensions/          what comes with Needle, each an ordinary extension:
 ├── command-palette/ Ctrl+Shift+P
 └── position/        line and column on the bottom line
 docs/EXTENSIONS.md   the guide
+PLANNED.md           the extensions planned next (your ideas), in order
 tests/               `make test`: the notepad, the extension system, the bridge, the glass, shaping, every bug
                      the audit found (tests/programs/: the program extensions the tests use)
 vendor/              Lua 5.4.7 (MIT), stb_truetype and stb_image (public domain / MIT)
