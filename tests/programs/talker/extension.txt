@@ -1,0 +1,5 @@
+# used by tests/bridge.lua: a program extension that blocks, replaces, defines a point and draws a panel
+name: talker
+about: Test program for the bridge.
+kind: program
+run: python3 -u main.py

@@ -327,6 +327,12 @@ function B.details(it)
     { "key\t<keys>\t<command>", "a key for a command" },
     { "setting\t<name>\t<default>\t<about>", "a setting (<extension>.<name>)" },
     { "call\t<id>\t<what>\t<args…>", "ask Needle something (the calls are in the list on the left); Needle answers reply → <id> → ok or error → …" },
+    { "before\t<point>", "Needle asks first (ask → <id> → before → …); answer → <id> → go, or stop → <answers…>" },
+    { "replace\t<point>", "Needle asks instead of doing it; answer → <id> → original, or done → <answers…>" },
+    { "action\t<name>\t<about>", "a touch point of its own (ask → <id> → do → …; answer → <id> → done → …); also signal, emit" },
+    { "panel\t<name>\t<side>\t<size>", "a panel docked left, right, top or bottom" },
+    { "draw\t<name>\t<op>\t<op>…", "what's in it: clear, rect, text, picture, pixels (see the guide)" },
+    { "panel-keys\t<name>\t<keys…>", "keys it gets while its panel has focus; panel-close → <name> removes it" },
     { "bye", "I'm done" } } do add(d, l[1], "code"); add(d, l[2], "dim") end
   add(d, "")
   add(d, "NEEDLE SAYS", "head")
@@ -335,6 +341,8 @@ function B.details(it)
     { "event\t<point>\t<args…>", "a touch point it asked for happened (a document is sent as its path)" },
     { "run\t<command>\t<args…>", "one of its commands ran" },
     { "reply\t<id>\tok\t<answers…>", "the answer to a call (or reply → <id> → error → <why>)" },
+    { "ask\t<id>\tbefore|replace|do\t<point>\t<args…>", "answer within bridge.answer_ms (300 ms), or Needle goes on without it" },
+    { "panel-size, panel-mouse, panel-wheel, panel-text, panel-key", "what happens in its panels (positions inside the panel)" },
     { "bye", "Needle is stopping it" } } do add(d, l[1], "code"); add(d, l[2], "dim") end
   add(d, "")
   add(d, "Its environment has NEEDLE=1, NEEDLE_EXTENSION=<name>, NEEDLE_PROTOCOL=1, and it runs inside its own folder. To run it in one of Mask's cages, make the run line start the cage: run: mask run <cage> -- python3 main.py", "dim")

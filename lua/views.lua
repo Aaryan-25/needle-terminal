@@ -8,8 +8,8 @@
 --   MyView.name = "…"                  shown in the extension menu
 --
 -- The screen is laid out by the "layout" touch point: it answers a list of areas { {view=, x=, y=, w=, h=}, … }.
--- Needle's own layout is one area, the page (needle.main), above the bottom line. An extension that wants
--- panels replaces "layout" and adds its areas next to the page.
+-- Needle's own layout: the docks (needle.dock(view, side, size)) around the edges, the page (needle.main) in what's
+-- left, all above the bottom line. A panel only needs needle.dock; replacing "layout" is for whole new arrangements.
 -- Overlays cover the whole screen above everything (the extension menu is one): needle.overlay(view) to
 -- open, needle.close_overlay(view) to close. The newest overlay gets the keys' letters and the mouse.
 --
@@ -56,6 +56,9 @@ function views.remove_owner(owner)
   for i = #views.areas, 1, -1 do if views.areas[i].view.owner == owner then table.remove(views.areas, i) end end
   if needle.focus and needle.focus.owner == owner then needle.focus = needle.main end
   if views.captured and views.captured.owner == owner then views.captured = nil end
+  for i = #views.docks, 1, -1 do
+    if views.docks[i].owner == owner or views.docks[i].view.owner == owner then table.remove(views.docks, i) end
+  end
 end
 
 -- ------------------------------------------------------------------ drawing
@@ -73,8 +76,38 @@ views.draw_view = draw_view
 
 function views.line_height() return needle.look.font:height() + 10 end
 
-touch.action("layout", "Decides where each view goes: answers { {view=, x=, y=, w=, h=}, … }.", function(w, h)
-  return { { view = needle.main, x = 0, y = 0, w = w, h = h - views.line_height() } }
+-- Docks: views stuck to an edge of the window, each with its size. needle.dock(view, "right", 300) puts one there;
+-- the page gets what's left. Docks from different extensions sit side by side (first docked is outermost), so
+-- panels never overlap. dock.size can change any time (dragging, minimising to 0); needle.undock(view) removes it.
+views.docks = {}
+function views.dock(view, side, size)
+  assert(side == "left" or side == "right" or side == "top" or side == "bottom", "needle.dock: side is left, right, top or bottom")
+  views.undock(view)
+  local d = { view = view, side = side, size = math.max(0, math.floor(size or 300)), owner = touch.owner }
+  views.docks[#views.docks + 1] = d
+  nc.redraw()
+  return d
+end
+function views.undock(view)
+  for i = #views.docks, 1, -1 do if views.docks[i].view == view then table.remove(views.docks, i) end end
+  nc.redraw()
+end
+
+touch.action("layout", "Decides where each view goes: the docks around the edges, the page in what's left. Answers { {view=, x=, y=, w=, h=}, … }.", function(w, h)
+  local x, y, rw, rh = 0, 0, w, h - views.line_height()
+  local areas = {}
+  for _, d in ipairs(views.docks) do
+    local horizontal = d.side == "left" or d.side == "right"
+    local size = math.min(d.size, math.max(0, (horizontal and rw or rh) - 40))   -- the page always keeps a little
+    if size > 0 then
+      if d.side == "left" then areas[#areas + 1] = { view = d.view, x = x, y = y, w = size, h = rh }; x, rw = x + size, rw - size
+      elseif d.side == "right" then areas[#areas + 1] = { view = d.view, x = x + rw - size, y = y, w = size, h = rh }; rw = rw - size
+      elseif d.side == "top" then areas[#areas + 1] = { view = d.view, x = x, y = y, w = rw, h = size }; y, rh = y + size, rh - size
+      else areas[#areas + 1] = { view = d.view, x = x, y = y + rh - size, w = rw, h = size }; rh = rh - size end
+    end
+  end
+  table.insert(areas, 1, { view = needle.main, x = x, y = y, w = rw, h = rh })
+  return areas
 end, { args = "w, h", answer = "the areas" })
 
 touch.action("draw", "Draws the whole screen: the areas, the overlays, then the bottom line.", function(w, h)

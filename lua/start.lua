@@ -53,6 +53,7 @@ needle.look.apply()
 
 local views = require "views"
 needle.views, needle.View, needle.overlay, needle.close_overlay = views, views.View, views.overlay, views.close_overlay
+needle.dock, needle.undock = views.dock, views.undock
 
 needle.Doc = require "doc"
 needle.DocView = require "docview"

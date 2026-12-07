@@ -4,7 +4,7 @@ A notepad whose one real feature is **extensions**. Out of the box it opens, typ
 saves, and that's all. Everything else is meant to be an extension, and an extension can change *anything*:
 how a letter is typed, what a key does, how a line is drawn, where the panels go, what the whole screen looks
 like through the glass. Extensions can be Lua (running inside Needle) or **any program in any language**
-(talking to Needle through the bridge).
+(talking to Needle through the bridge: it can stop or replace touch points, make its own, and draw panels).
 
 It comes with one extension: **the extension menu** (Ctrl+E). It shows every extension, what it needs, what failed
 and exactly where, what's happening, every touch point and who uses it, and makes new extensions from templates.
@@ -21,6 +21,8 @@ You need a C compiler, `make`, `pkg-config`, **SDL3** and the **OpenGL ES 3** he
 | Debian 13 / Ubuntu 25.04+ | `sudo apt install build-essential pkg-config libsdl3-dev libgles-dev` |
 
 Older systems: build SDL3 from github.com/libsdl-org/SDL (cmake) first.
+Optional: **HarfBuzz** (`harfbuzz-devel` / `libharfbuzz-dev` / `harfbuzz`) lets extensions join letters the way
+Hindi, Arabic and others need. `make` uses it when it's installed; `make HARFBUZZ=no` leaves it out.
 
 ```
 git clone https://github.com/Aaryan-25/needle-terminal && cd needle-terminal
@@ -62,7 +64,7 @@ src/                 the C core: only what Lua can't do itself
 ├── main.c           start-up, the command line, and the loop: events → Lua → draw when something changed
 ├── needle.h         what the C files share
 ├── canvas.c         the picture in memory: rectangles, pictures, clipping (no GPU)
-├── letters.c        fonts: TTF → letters on the canvas, with a fallback font for missing letters
+├── letters.c        fonts: TTF → letters on the canvas, a fallback font for missing letters, shaping (HarfBuzz)
 ├── glass.c          the canvas → the screen: through a GPU shader ("the glass") or plain SDL drawing
 ├── programs.c       starting programs and talking to them through pipes, never waiting
 └── door.c           the door to Lua: every C function Lua can call, in the table `nc`
@@ -78,12 +80,13 @@ lua/                 Needle itself, in Lua: everything an extension can change
 ├── docview.lua      the page: drawing a document, and the notepad's keys
 ├── line.lua         the bottom line: say, ask, the status
 ├── basics.lua       new, open, save, quit, run any command
-├── bridge.lua       programs in any language as extensions (the line protocol)
+├── bridge.lua       programs in any language as extensions (the line protocol, asks, program panels)
 ├── extensions.lua   finding, ordering, loading, turning on/off, reloading; every record the menu shows
 └── testing.lua      what `needle --test` gives a test
 extensions/menu/     the extension menu: an ordinary extension (init.lua, tabs.lua, make.lua, templates/)
 docs/EXTENSIONS.md   the guide
-tests/               `make test`: the notepad, the extension system, the glass, every bug the audit found
+tests/               `make test`: the notepad, the extension system, the bridge, the glass, shaping, every bug
+                     the audit found (tests/programs/: the program extensions the tests use)
 vendor/              Lua 5.4.7 (MIT), stb_truetype and stb_image (public domain / MIT)
 ```
 Three rules keep it easy to follow: **C never decides what anything does** (it only names events and passes them
@@ -95,7 +98,7 @@ what Needle can't see).
 |---|---|
 | what a key does | an extension: `needle.key(...)` (Needle's own: `docview.lua`, `basics.lua`) |
 | how a line is drawn, the cursor, the margin | touch points `page.draw_line`, `page.draw_cursor`, `page.margin` (`docview.lua`) |
-| where views go (panels) | touch point `layout` (`views.lua`) |
+| panels, where views go | `needle.dock`, touch point `layout` (`views.lua`) |
 | the whole screen's look (a CRT) | `nc.glass` (`glass.c`) |
 | how extensions load, fail, turn off | `lua/extensions.lua` |
 | what a program extension can say | `lua/bridge.lua` |

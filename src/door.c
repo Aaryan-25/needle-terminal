@@ -60,6 +60,29 @@ static int l_pixels(lua_State *L) {
     lua_rotate(L, -3, 2);                                        /* → w, h, bytes */
     return 3;
 }
+/* nc.from_base64(text) → bytes: how a program sends pixels or files through the bridge (lines are text) */
+static int l_from_base64(lua_State *L) {
+    size_t len; const unsigned char *s = (const unsigned char *) luaL_checklstring(L, 1, &len);
+    static signed char val[256];
+    static bool ready;
+    if (!ready) {
+        memset(val, -1, sizeof val);
+        const char *abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for (int i = 0; i < 64; i++) val[(unsigned char) abc[i]] = (signed char) i;
+        val['-'] = 62; val['_'] = 63;                                  /* the URL-safe kind too */
+        ready = true;
+    }
+    luaL_Buffer b; luaL_buffinit(L, &b);
+    unsigned acc = 0; int bits = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (s[i] == '=') break;
+        if (val[s[i]] < 0) continue;                                   /* line breaks, spaces: skipped */
+        acc = acc << 6 | (unsigned) val[s[i]]; bits += 6;
+        if (bits >= 8) { bits -= 8; luaL_addchar(&b, (char) (acc >> bits & 255)); }
+    }
+    luaL_pushresult(&b);
+    return 1;
+}
 /* nc.save_picture(path): the canvas as a PPM file */
 static int l_save_picture(lua_State *L) { lua_pushboolean(L, canvas_save_ppm(luaL_checkstring(L, 1))); return 1; }
 
@@ -87,6 +110,57 @@ static int l_font_fallback(lua_State *L) {
         if (f == self) return luaL_error(L, "font:fallback: that would make a circle of fonts");
     font_fallback(self, other);
     lua_pushvalue(L, 2); lua_setiuservalue(L, 1, 1);           /* keep the other font alive as long as this one */
+    return 0;
+}
+/* font:shape(words [, {direction = "ltr"/"rtl", script = "deva", language = "hi"}]) →
+ *   { {glyph =, at = byte (1-based), x =, y =, advance =}, … }, width   (nil + why when built without HarfBuzz)
+ * Joins and places letters the way their script needs. Draw the result with font:glyphs(list, x, y, colour). */
+static int l_font_shape(lua_State *L) {
+    Font *f = *check_font(L);
+    const char *text = luaL_checkstring(L, 2);
+    const char *dir = NULL, *script = NULL, *lang = NULL;
+    if (lua_istable(L, 3)) {
+        lua_getfield(L, 3, "direction"); dir = lua_tostring(L, -1);
+        lua_getfield(L, 3, "script"); script = lua_tostring(L, -1);
+        lua_getfield(L, 3, "language"); lang = lua_tostring(L, -1);   /* (left on the stack: alive until we return) */
+    }
+    if (!font_can_shape()) { lua_pushnil(L); lua_pushstring(L, "Needle was built without HarfBuzz (install it and run make again)"); return 2; }
+    Shaped *s;
+    int n = font_shape(f, text, dir, script, lang, &s);
+    lua_createtable(L, n, 0);
+    float width = 0;
+    for (int i = 0; i < n; i++) {
+        lua_createtable(L, 0, 5);
+        lua_pushinteger(L, s[i].index); lua_setfield(L, -2, "glyph");
+        lua_pushinteger(L, s[i].cluster + 1); lua_setfield(L, -2, "at");
+        lua_pushinteger(L, (lua_Integer) (s[i].x + 0.5f)); lua_setfield(L, -2, "x");
+        lua_pushinteger(L, (lua_Integer) (s[i].y + 0.5f)); lua_setfield(L, -2, "y");
+        lua_pushnumber(L, s[i].advance); lua_setfield(L, -2, "advance");
+        lua_rawseti(L, -2, i + 1);
+        width += s[i].advance;
+    }
+    free(s);
+    lua_pushinteger(L, (lua_Integer) (width + 0.5f));
+    return 2;
+}
+/* font:glyphs(shaped_list, x, y, colour): draws what font:shape gave */
+static int l_font_glyphs(lua_State *L) {
+    Font *f = *check_font(L);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    int n = (int) luaL_len(L, 2);
+    unsigned *index = calloc(n ? n : 1, sizeof *index);
+    int *gx = calloc(n ? n : 1, sizeof *gx), *gy = calloc(n ? n : 1, sizeof *gy);
+    for (int i = 0; i < n; i++) {
+        lua_rawgeti(L, 2, i + 1);
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -1, "glyph"); index[i] = (unsigned) lua_tointeger(L, -1); lua_pop(L, 1);
+            lua_getfield(L, -1, "x"); gx[i] = (int) lua_tointeger(L, -1); lua_pop(L, 1);
+            lua_getfield(L, -1, "y"); gy[i] = (int) lua_tointeger(L, -1); lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+    }
+    font_glyphs(f, index, gx, gy, n, I(L, 3), I(L, 4), arg_color(L, 5));
+    free(index); free(gx); free(gy);
     return 0;
 }
 static int l_font_gc(lua_State *L) { Font **f = check_font(L); font_free(*f); *f = NULL; return 0; }
@@ -199,6 +273,8 @@ static int l_glass_value(lua_State *L) {
     return 0;
 }
 static int l_gpu(lua_State *L) { lua_pushboolean(L, glass_gpu()); return 1; }
+/* nc.can_shape() → true when built with HarfBuzz (font:shape works) */
+static int l_can_shape(lua_State *L) { lua_pushboolean(L, font_can_shape()); return 1; }
 
 /* ------------------------------------------------------------------ folders and files (reading/writing files: Lua's io) */
 /* nc.list(folder) → { {name=, folder=true/false}, … } sorted by name, or nil + why */
@@ -362,17 +438,18 @@ static void kind(lua_State *L, const char *name, const luaL_Reg *methods, lua_CF
 }
 
 void door_open(lua_State *L) {
-    kind(L, "needle.font", (luaL_Reg[]){ {"text", l_font_text}, {"width", l_font_width}, {"height", l_font_height}, {"fallback", l_font_fallback}, {NULL, NULL} }, l_font_gc);
+    kind(L, "needle.font", (luaL_Reg[]){ {"text", l_font_text}, {"width", l_font_width}, {"height", l_font_height}, {"fallback", l_font_fallback},
+        {"shape", l_font_shape}, {"glyphs", l_font_glyphs}, {NULL, NULL} }, l_font_gc);
     kind(L, "needle.picture", (luaL_Reg[]){ {"size", l_picture_size}, {"draw", l_picture_draw}, {NULL, NULL} }, l_picture_gc);
     kind(L, "needle.program", (luaL_Reg[]){ {"write", l_program_write}, {"read", l_program_read}, {"read_errors", l_program_read_errors},
         {"alive", l_program_alive}, {"close_input", l_program_close_input}, {"kill", l_program_kill}, {"close", l_program_close},
         {NULL, NULL} }, l_program_gc);
     luaL_newlib(L, ((luaL_Reg[]){
         {"rect", l_rect}, {"clip", l_clip}, {"size", l_size}, {"save_picture", l_save_picture},
-        {"font", l_font}, {"picture", l_picture}, {"picture_from_pixels", l_picture_from_pixels}, {"pixels", l_pixels},
+        {"font", l_font}, {"picture", l_picture}, {"picture_from_pixels", l_picture_from_pixels}, {"pixels", l_pixels}, {"from_base64", l_from_base64},
         {"redraw", l_redraw}, {"frames", l_frames}, {"quit", l_quit}, {"title", l_title}, {"fullscreen", l_fullscreen}, {"window_size", l_window_size},
         {"pointer", l_pointer}, {"time", l_time}, {"held", l_held}, {"sleep", l_sleep}, {"clipboard", l_clipboard},
-        {"glass", l_glass}, {"glass_value", l_glass_value}, {"gpu", l_gpu},
+        {"glass", l_glass}, {"glass_value", l_glass_value}, {"gpu", l_gpu}, {"can_shape", l_can_shape},
         {"list", l_list}, {"info", l_info}, {"make_folder", l_make_folder}, {"real_path", l_real_path}, {"set_mode", l_set_mode},
         {"run", l_run},
         {NULL, NULL} }));

@@ -22,9 +22,10 @@ There are two kinds:
   point, draw anything, read and write any file, start programs. The fastest kind, and the one with no walls:
   a Lua extension is code you trust, like any program you run.
 - **program**: Needle starts any program and talks to it with lines of text, through the **bridge**. Write it in
-  Python, shell, C, Rust, anything. It can live in one of Mask's cages. Slower to talk to, and separate. Today a
-  program hears about touch points *after* they happen and can ask Needle to do things, but it can't stop or
-  replace a touch point, or draw on the screen itself: for those, pair it with a small Lua extension.
+  Python, shell, C, Rust, anything. It can live in one of Mask's cages. Slower to talk to, and separate. It can do
+  nearly all a Lua extension can: hear any touch point, stop or replace one (Needle asks it and waits a moment
+  for the answer), make touch points of its own, add commands and keys, and draw its own panels. What it can't
+  do is reach inside Needle directly: everything goes through the bridge's messages.
 
 The extensions that come with Needle live in Needle's own `extensions/` folder, made the same way. One of yours
 with the same name replaces it.
@@ -178,6 +179,10 @@ drawing     nc.rect(x, y, w, h, "#rrggbb[aa]")   nc.clip(x, y, w, h) / nc.clip()
             send it to another screen (a tiny OLED), record it, or look at it
 letters     nc.font(path, size) → font:text(words, x, y, colour) → x   font:width(words)   font:height()
             font:fallback(other_font)  (letters it lacks come from other; a circle of fonts is refused)
+            font:shape(words [, {direction = "rtl", script = "deva", language = "hi"}]) →
+              { {glyph=, at=byte, x=, y=, advance=}, … }, width   then font:glyphs(list, x, y, colour)
+              joins letters the way their script needs (needs HarfBuzz: nc.can_shape() says)
+bytes       nc.from_base64(text) → bytes
 pictures    nc.picture(path) → pic   nc.picture_from_pixels(w, h, bytes) → pic   (made in memory)
             pic:size() → w, h   pic:draw(x, y [, w, h])   (PNG, JPG, BMP, GIF's first frame …)
 the glass   nc.glass(shader_source) → true | false, why   nc.glass_value(name, a [, b, c, d])   nc.gpu()
@@ -210,17 +215,19 @@ function Clock:mouse(kind, x, y, button, clicks) end   -- "down" / "up" / "move"
 function Clock:wheel(dx, dy) end
 ```
 
-Where views go is decided by the **layout** touch point. Needle's own layout is one area, the page. A panel on
-the right is a `replace`:
+A panel is a view **docked** to an edge; the page gets what's left:
 
 ```lua
 local clock = Clock:new()
-needle.replace("layout", function(original, w, h)
-  local areas = original(w - 300, h)                 -- everything else gets 300 pixels less
-  table.insert(areas, { view = clock, x = w - 300, y = 0, w = 300, h = h - needle.views.line_height() })
-  return areas
-end)
+local dock = needle.dock(clock, "right", 300)       -- "left", "right", "top" or "bottom"; 300 pixels
+dock.size = 0                                       -- minimised (change it any time: dragging, a key …)
+needle.undock(clock)                                -- gone
 ```
+
+Docks from different extensions sit side by side (the first docked is outermost) and never overlap. While a view
+is being dragged it keeps the mouse, even outside itself, so resizing by dragging an edge just works. Where
+everything goes is decided by the **layout** touch point (the docks, then the page); replace it only for a
+whole new arrangement.
 
 An **overlay** covers the whole screen above everything (the extension menu is one): `needle.overlay(view)`,
 `needle.close_overlay(view)`. Keys for a view: give its commands a `when`, e.g.
@@ -276,10 +283,36 @@ log <words>                               event <point> <args…>
 on <touch point>                          run <command> <args…>
 command <name> <about>                    reply <id> ok <answers…>
 key <keys> <command>                      reply <id> error <why>
-setting <name> <default> <about>          bye
-call <id> <what> <args…>
+setting <name> <default> <about>          ask <id> before|replace|do <point> <args…>
+call <id> <what> <args…>                  panel-size <panel> <w> <h>
+before <point>                            panel-mouse <panel> <down|up|move> <x> <y> <button> <clicks>
+replace <point>                           panel-wheel <panel> <dx> <dy>
+answer <id> go | stop [answers…]          panel-text <panel> <letters>
+       | original | done [answers…]       panel-key <panel> <keys>
+action <name> <about>                     bye
+signal <name> <about>
+emit <name> <args…>
+panel <name> <left|right|top|bottom> <size>
+draw <name> <op> <op> …
+panel-keys <name> <keys…>
+panel-close <name>
 bye
 ```
+
+**Stopping and replacing.** After `before <point>`, Needle sends `ask <id> before <point> <args…>` each time it
+happens and waits for `answer <id> go` or `answer <id> stop [answers…]`. After `replace <point>`, it sends
+`ask <id> replace …` and waits for `answer <id> original` (do it the usual way) or `answer <id> done
+[answers…]`. `action <name>` makes a touch point of its own: doing it sends `ask <id> do <name> <args…>`, answered
+with `done [answers…]`. Needle waits at most `bridge.answer_ms` (300 ms) and then goes on the usual way, so a slow
+program slows Needle down but never stops it. While answering, the program may `call` Needle (to read the text,
+say); its own hooks hit meanwhile are skipped, so nothing deadlocks. Answers arrive as words.
+
+**Panels.** `panel side right 300` docks a panel named `side`. `draw side <op> <op> …` says what's in it (the
+whole picture, each time); each op is one TAB-separated word: `clear <colour>`, `rect <x> <y> <w> <h> <colour>`,
+`text <x> <y> <colour> <words…>`, `picture <x> <y> <w> <h> <path>` (reloaded when the file changes), and
+`pixels <x> <y> <w> <h> <base64>` (w × h × 4 bytes, R G B A). Positions are inside the panel. Needle tells it the
+panel's size, clicks, the wheel, typed letters, and the keys it asked for with `panel-keys` while it has focus.
+That's enough for a file tree, a preview, or a browser streaming its picture.
 
 The calls (`call 1 text` → `reply 1 ok <the words>`): `text`, `path`, `selection`, `cursor`, `set_cursor`,
 `insert`, `replace_all`, `open`, `save`, `command` (run any command), `setting`, `set`, `commands`, and `lua`
@@ -355,17 +388,21 @@ How the extensions planned for Needle fit in (none of these is built yet):
 - **shortcut-keys manager**: `needle.commands.keys` and `needle.key`, saved in its own file
 - **colouring and structuring code**: replace `page.draw_line` (colours), on `doc.changed` (re-read the code),
   before `doc.save` (tidy it with a formatter program)
-- **folders like VS Code**: a view in a `layout` area on the left, `nc.list`, `needle.open`
+- **folders like VS Code**: a view docked on the left, `nc.list`, `needle.open`
 - **media and document opener**: replace `open` for pictures (`nc.picture`) and documents (a program that turns
   PDF/DOCX into text or pictures)
-- **panels on the right** (sizes, minimising): replace `layout`, keep each panel's size in a setting
-- **a browser opened by a command**: a program extension (it opens its own window, or sends text back)
+- **panels on the right** (sizes, minimising): `needle.dock` (its `size`, 0 to minimise), drag its edge (the
+  view keeps the mouse while dragging), keep each panel's size in a setting
+- **a browser opened by a command**: in its own window, a program extension; inside Needle, a program extension
+  that runs a headless browser (Chromium's DevTools screencast) and streams its picture into a panel
+  (`picture` or `pixels`), sending back the panel's clicks, keys and letters
 - **Mask's cages and rooms**: program extensions whose `run:` starts the cage; a Lua extension can offer
   commands that open rooms through `nc.run`
-- **live view on the right** (HTML and other languages): a panel view + a program that runs/renders the page's
-  file on `doc.save`, drawn with `nc.picture`
-- **languages manager**: `font:fallback` gives other scripts their letters, `composing` shows input-method
-  typing, settings per language. Joining letters (Hindi conjuncts, Arabic) and right-to-left need a shaping
-  library that Needle doesn't have yet: today such text shows its letters one by one
+- **live view on the right** (HTML and other languages): a program extension with a panel, rendering the page's
+  file on `doc.save` (or `doc.changed`) and drawing the result with `picture`
+- **languages manager**: `font:fallback` gives other scripts their letters; `font:shape` + `font:glyphs` (with
+  HarfBuzz) join them properly (Hindi conjuncts, Arabic), drawn by replacing `page.draw_line`, with each glyph's
+  `at` telling the cursor where it is; `composing` shows input-method typing. A line mixing left-to-right and
+  right-to-left words must be cut into runs first (the extension's job; a bidi library would help)
 - **tiny screens, a Raspberry Pi**: `NEEDLE_SIZE`, `nc.window_size`, a smaller `look.font_size`, a compact
   `layout`; for a display that isn't a screen to Linux (an I2C OLED), `nc.pixels` sent on by a program

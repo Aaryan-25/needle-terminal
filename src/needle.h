@@ -46,6 +46,10 @@ int font_width(Font *f, const char *s);
 int font_height(Font *f);
 void font_fallback(Font *f, Font *other);        /* letters f lacks are drawn by other (NULL: none) */
 Font *font_fallback_of(Font *f);
+typedef struct { unsigned index; int cluster; float x, y, advance; } Shaped;    /* one shaped glyph */
+bool font_can_shape(void);                        /* built with HarfBuzz? */
+int font_shape(Font *f, const char *text, const char *direction, const char *script, const char *language, Shaped **out);
+void font_glyphs(Font *f, const unsigned *index, const int *gx, const int *gy, int n, int x, int y, uint32_t color);
 
 /* ---------------------------------------------------------------- the glass (glass.c) */
 SDL_Window *glass_open(const char *title, int w, int h, bool want_gpu);   /* NULL: no window could be made */

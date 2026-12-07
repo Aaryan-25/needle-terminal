@@ -2,6 +2,7 @@
 # `make test` runs every test in tests/ with no window on screen. `make install` puts it in ~/.local
 # (PREFIX=/usr/local with sudo for everyone).
 # Needs: a C compiler, make, pkg-config, SDL3, and the OpenGL ES 3 headers (see README.md). Lua comes with it.
+# Optional: HarfBuzz (see below).
 
 CC      ?= cc
 PREFIX  ?= $(HOME)/.local
@@ -9,6 +10,14 @@ CFLAGS  ?= -O2 -g
 CFLAGS  += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
            -Isrc -Ivendor -Ivendor/lua -DLUA_USE_LINUX -DLUA_IDSIZE=512 $(shell pkg-config --cflags sdl3 glesv2)
 LDLIBS  += $(shell pkg-config --libs sdl3 glesv2) -lm -ldl
+
+# HarfBuzz (optional): joins letters the way their script needs (Hindi, Arabic …) for extensions, via font:shape.
+# Used when it's installed; `make HARFBUZZ=no` leaves it out. Without it, everything else works the same.
+HARFBUZZ ?= $(shell pkg-config --exists harfbuzz && echo yes)
+ifeq ($(HARFBUZZ),yes)
+CFLAGS  += -DNEEDLE_HARFBUZZ $(shell pkg-config --cflags harfbuzz)
+LDLIBS  += $(shell pkg-config --libs harfbuzz)
+endif
 
 SRC     := $(wildcard src/*.c)
 LUA_SRC := $(wildcard vendor/lua/*.c)
