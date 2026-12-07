@@ -1,0 +1,200 @@
+/* main.c: Needle starts here.
+ *   main()     reads the command line, finds lua/, opens the window, starts Lua, then loops
+ *   the loop   events (keys, letters, the mouse, the window) → Lua's needle_event(kind, …)
+ *              → Lua's tick → draw (only when something changed, or every frame while animating)
+ *
+ *   needle [FILE …]          open files (none: an empty page)
+ *   needle --safe            no extensions at all, to fix one that breaks things
+ *   needle --check           load every extension, print what loaded and what failed, then quit
+ *   needle --test FILE.lua   run a test script with no window on screen (see tests/)
+ *   NEEDLE_DRAW=plain        never use the GPU
+ *
+ * All C does with an event is give it a name and pass it on. What a key *does* is decided in Lua, so every
+ * key can be changed by an extension.
+ */
+#include "needle.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+static lua_State *L;
+
+double now_seconds(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+
+/* ------------------------------------------------------------------ calling Lua */
+static int traceback(lua_State *L) { luaL_traceback(L, L, lua_tostring(L, 1), 1); return 1; }
+
+/* needle_event(kind, …) in Lua; returns what Lua returned (a number) or -1. Errors are printed, never fatal. */
+static double send(const char *kind, const char *fmt, ...) {
+    lua_pushcfunction(L, traceback);
+    lua_getglobal(L, "needle_event");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 2); return -1; }
+    lua_pushstring(L, kind);
+    int n = 1;
+    va_list ap; va_start(ap, fmt);
+    for (const char *f = fmt; f && *f; f++, n++) {
+        if (*f == 's') lua_pushstring(L, va_arg(ap, const char *));
+        else if (*f == 'i') lua_pushinteger(L, va_arg(ap, int));
+        else if (*f == 'n') lua_pushnumber(L, va_arg(ap, double));
+        else if (*f == 'b') lua_pushboolean(L, va_arg(ap, int));
+    }
+    va_end(ap);
+    double r = -1;
+    if (lua_pcall(L, n, 1, -n - 2)) fprintf(stderr, "needle: %s\n", lua_tostring(L, -1));
+    else if (lua_isnumber(L, -1)) r = lua_tonumber(L, -1);
+    lua_pop(L, 2);
+    return r;
+}
+
+/* ------------------------------------------------------------------ key names: "ctrl+shift+s", "return", "f5" */
+static void key_name(SDL_KeyboardEvent *k, char *out, int len) {
+    const char *base = SDL_GetKeyName(k->key);
+    char low[64]; int i = 0;
+    for (; base[i] && i < 63; i++) low[i] = (base[i] >= 'A' && base[i] <= 'Z') ? base[i] + 32 : base[i];
+    low[i] = 0;
+    for (char *c = low; *c; c++) if (*c == ' ') *c = '-';     /* "Page Down" → "page-down" */
+    snprintf(out, len, "%s%s%s%s%s", (k->mod & SDL_KMOD_CTRL) ? "ctrl+" : "", (k->mod & SDL_KMOD_ALT) ? "alt+" : "",
+             (k->mod & SDL_KMOD_GUI) ? "super+" : "", (k->mod & SDL_KMOD_SHIFT) ? "shift+" : "", low);
+}
+
+static bool only_modifier(SDL_Keycode k) {
+    return k == SDLK_LCTRL || k == SDLK_RCTRL || k == SDLK_LSHIFT || k == SDLK_RSHIFT || k == SDLK_LALT ||
+           k == SDLK_RALT || k == SDLK_LGUI || k == SDLK_RGUI;
+}
+
+/* ------------------------------------------------------------------ one event → Lua */
+static void handle(SDL_Event *e) {
+    float d = WIN ? SDL_GetWindowPixelDensity(WIN) : 1;          /* mouse in window points → canvas pixels */
+    char name[96];
+    switch (e->type) {
+    case SDL_EVENT_QUIT: send("quit", NULL); break;
+    case SDL_EVENT_KEY_DOWN:
+        if (only_modifier(e->key.key)) break;
+        key_name(&e->key, name, sizeof name);
+        send("key", "s", name);
+        break;
+    case SDL_EVENT_KEY_UP:
+        if (only_modifier(e->key.key)) break;
+        key_name(&e->key, name, sizeof name);
+        send("key_up", "s", name);
+        break;
+    case SDL_EVENT_TEXT_INPUT: send("text", "s", e->text.text); break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        send("mouse_down", "iiii", (int) (e->button.x * d), (int) (e->button.y * d), e->button.button, e->button.clicks); break;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        send("mouse_up", "iii", (int) (e->button.x * d), (int) (e->button.y * d), e->button.button); break;
+    case SDL_EVENT_MOUSE_MOTION: send("mouse_move", "ii", (int) (e->motion.x * d), (int) (e->motion.y * d)); break;
+    case SDL_EVENT_MOUSE_WHEEL: send("wheel", "nn", (double) e->wheel.x, (double) e->wheel.y); break;
+    case SDL_EVENT_DROP_FILE: send("drop", "s", e->drop.data); break;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED: send("focus", "b", 1); break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST: send("focus", "b", 0); break;
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_EXPOSED: WANT_DRAW = true; break;
+    default: break;
+    }
+}
+
+/* ------------------------------------------------------------------ where lua/ is */
+static const char *find_data_dir(void) {
+    static char dir[4096];
+    const char *env = getenv("NEEDLE_DATA");
+    const char *base = SDL_GetBasePath();                       /* the folder needle itself is in */
+    const char *tries[] = { env, base, NULL, NULL };
+    char share[4096];
+    if (base) { snprintf(share, sizeof share, "%s../share/needle/", base); tries[2] = share; }
+    for (int i = 0; i < 3; i++) {
+        if (!tries[i]) continue;
+        char probe[4200];
+        snprintf(probe, sizeof probe, "%s/lua/start.lua", tries[i]);
+        if (access(probe, R_OK) == 0) {
+            snprintf(dir, sizeof dir, "%s", tries[i]);
+            size_t n = strlen(dir);
+            while (n > 1 && dir[n - 1] == '/') dir[--n] = 0;       /* "/x/needle/" → "/x/needle" */
+            return dir;
+        }
+    }
+    return "./";
+}
+
+/* ------------------------------------------------------------------ start */
+int main(int argc, char **argv) {
+    const char *mode = "normal", *test_file = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--safe")) mode = "safe";
+        else if (!strcmp(argv[i], "--check")) mode = "check";
+        else if (!strcmp(argv[i], "--test") && i + 1 < argc) { mode = "test"; test_file = argv[++i]; }
+        else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+            puts("needle [FILE …] | --safe | --check | --test FILE.lua      (see README.md)"); return 0;
+        }
+    }
+    bool headless = (!strcmp(mode, "check") || !strcmp(mode, "test")) && !getenv("NEEDLE_TEST_GPU");   /* NEEDLE_TEST_GPU=1: a real window */
+    if (headless && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "needle: can't start SDL: %s\n", SDL_GetError()); return 1; }
+    DATA_DIR = find_data_dir();
+
+    const char *draw = getenv("NEEDLE_DRAW");
+    bool want_gpu = !headless && !(draw && !strcmp(draw, "plain"));
+    WIN = glass_open("Needle", 1000, 680, want_gpu);
+    if (!WIN) { fprintf(stderr, "needle: can't open a window: %s\n", SDL_GetError()); return 1; }
+    SDL_StartTextInput(WIN);
+    int pw, ph; SDL_GetWindowSizeInPixels(WIN, &pw, &ph);
+    canvas_resize(pw, ph);
+
+    /* Lua: its own libraries, the door (nc), the command line, then lua/start.lua */
+    L = luaL_newstate();
+    luaL_openlibs(L);
+    door_open(L);
+    lua_createtable(L, argc, 0);
+    for (int i = 1, n = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--test")) { i++; continue; }
+        if (argv[i][0] == '-' && argv[i][1] == '-') continue;
+        lua_pushstring(L, argv[i]); lua_rawseti(L, -2, n++);
+    }
+    lua_setglobal(L, "FILES");
+    lua_pushstring(L, mode); lua_setglobal(L, "MODE");
+    if (test_file) { lua_pushstring(L, test_file); lua_setglobal(L, "TEST_FILE"); }
+    char start[4200];
+    snprintf(start, sizeof start, "%s/lua/start.lua", DATA_DIR);
+    lua_pushcfunction(L, traceback);
+    if (luaL_loadfile(L, start) || lua_pcall(L, 0, 0, -2)) {
+        fprintf(stderr, "needle: Needle's own Lua couldn't start, so nothing can run.\n%s\n", lua_tostring(L, -1));
+        return 1;
+    }
+    lua_pop(L, 1);
+
+    /* the loop */
+    double last_frame = 0, next_tick = 0;
+    while (!WANT_QUIT) {
+        double t = now_seconds();
+        int wait_ms = (WANT_DRAW || WANT_FRAMES) ? 0 : (int) ((next_tick - t) * 1000);
+        if (wait_ms < 0) wait_ms = 0;
+        if (wait_ms > 500) wait_ms = 500;
+        SDL_Event e;
+        if (SDL_WaitEventTimeout(&e, wait_ms)) {
+            handle(&e);
+            while (SDL_PollEvent(&e)) handle(&e);
+        }
+        double again = send("tick", NULL);                    /* Lua answers: seconds until it wants the next tick */
+        next_tick = now_seconds() + (again >= 0 ? again : 0.5);
+        if (programs_running() && next_tick > now_seconds() + 0.016) next_tick = now_seconds() + 0.016;
+        if (WANT_DRAW || WANT_FRAMES) {
+            WANT_DRAW = false;
+            SDL_GetWindowSizeInPixels(WIN, &pw, &ph);
+            canvas_resize(pw, ph);
+            canvas_clip(0, 0, -1, -1);
+            send("draw", NULL);
+            glass_show();
+            if (!glass_gpu()) {                                 /* the GPU waits for the screen itself; plain doesn't */
+                double spent = now_seconds() - last_frame;
+                if (spent < 1.0 / 60) SDL_Delay((Uint32) ((1.0 / 60 - spent) * 1000));
+            }
+            last_frame = now_seconds();
+        }
+    }
+    send("bye", NULL);
+    lua_close(L);
+    glass_end();
+    SDL_Quit();
+    return EXIT_CODE;
+}

@@ -1,0 +1,117 @@
+-- start.lua: Needle's Lua starts here (main.c runs this file once).
+--
+-- It builds the `needle` table, the one thing every extension uses, from the core's parts, in this order:
+--   journal.lua    what happens (needle.journal)
+--   touch.lua      touch points: needle.before / after / replace / on / call / emit / action / signal
+--   settings.lua   needle.setting(name), needle.set(name, value), needle.settings.define(…)
+--   commands.lua   needle.command(name, about, fn, when), needle.key(keys, name), needle.run(name)
+--   look.lua       needle.look: the font and colours
+--   views.lua      needle.View, needle.overlay(v), needle.close_overlay(v), needle.focus
+--   doc.lua        needle.Doc: a document
+--   docview.lua    needle.DocView, needle.main: the page, and the notepad's keys
+--   line.lua       needle.line, needle.say(words), needle.ask{…}
+--   basics.lua     needle.open(path), needle.show(doc): new, open, save, quit, run any command
+--   bridge.lua     needle.bridge: programs in any language as extensions
+--   extensions.lua needle.extensions: finding, loading, turning on and off
+-- then loads the extensions, opens the files from the command line, and sends the signal "start".
+--
+-- needle_event(kind, …) at the bottom is the only function main.c calls: every key, letter, click and frame.
+
+package.path = nc.data_dir .. "/lua/?.lua;" .. package.path
+
+needle = { version = "1.0" }
+
+local journal = require "journal"
+needle.journal = journal
+
+local touch = require "touch"
+needle.touch, needle.STOP = touch, touch.STOP
+needle.before, needle.after, needle.replace, needle.on = touch.before, touch.after, touch.replace, touch.on
+needle.call, needle.emit, needle.action, needle.signal = touch.call, touch.emit, touch.action, touch.signal
+
+local settings = require "settings"
+settings.read()
+needle.settings, needle.setting, needle.set = settings, settings.get, settings.set
+
+local commands = require "commands"
+needle.commands, needle.command, needle.key, needle.run = commands, commands.add, commands.bind, commands.run
+
+-- wake_in(seconds): "tick me again by then" (the loop otherwise sleeps up to half a second between ticks)
+local wake_at = math.huge
+function needle.wake_in(seconds) wake_at = math.min(wake_at, nc.time() + seconds) end
+
+needle.look = require "look"
+needle.look.apply()
+
+local views = require "views"
+needle.views, needle.View, needle.overlay, needle.close_overlay = views, views.View, views.overlay, views.close_overlay
+
+needle.Doc = require "doc"
+needle.DocView = require "docview"
+needle.main = needle.DocView:new()
+needle.focus = needle.main
+needle.line = (require "line"):new()
+require "basics"
+needle.bridge = require "bridge"
+needle.extensions = require "extensions"
+
+touch.signal("start", "Needle has started: every extension is loaded and the files are open.")
+touch.signal("tick", "About 2 to 60 times a second (more while programs run or something animates).", { args = "time in seconds" })
+touch.signal("focus", "The window got or lost the keyboard.", { args = "true / false" })
+touch.signal("key_up", "A key was let go.", { args = "keys" })
+touch.signal("bye", "Needle is closing.")
+touch.signal("setting.changed", "A setting changed.", { args = "name, value" })
+
+-- ------------------------------------------------------------------ events from main.c
+local swallow_text = false    -- a key that ran a command also sends its letter: that letter isn't typed
+
+function needle_event(kind, a, b, c, d)
+  if kind == "tick" then
+    swallow_text = false
+    local now = nc.time()
+    touch.emit("tick", now)
+    local wait = wake_at - now
+    if wait <= 0 then wake_at = math.huge; nc.redraw(); return 0.5 end
+    return math.min(wait, 0.5)
+  elseif kind == "draw" then
+    touch.call("draw", nc.size())
+    return
+  elseif kind == "key" then
+    if touch.call("key", a) then swallow_text = true end
+  elseif kind == "text" then
+    if swallow_text then swallow_text = false else touch.call("text", a) end
+  elseif kind == "key_up" then touch.emit("key_up", a)
+  elseif kind == "mouse_down" then touch.call("mouse", "down", a, b, c, d)
+  elseif kind == "mouse_up" then touch.call("mouse", "up", a, b, c)
+  elseif kind == "mouse_move" then touch.call("mouse", "move", a, b); return
+  elseif kind == "wheel" then touch.call("wheel", a, b)
+  elseif kind == "drop" then touch.call("drop", a)
+  elseif kind == "focus" then touch.emit("focus", a)
+  elseif kind == "quit" then touch.call("quit")
+  elseif kind == "bye" then
+    touch.emit("bye")
+    for rec in pairs(needle.bridge.running) do needle.bridge.stop(rec) end
+    return
+  end
+  nc.redraw()
+end
+
+-- ------------------------------------------------------------------ start
+needle.show(needle.Doc.new())
+needle.extensions.load_all()
+for _, path in ipairs(FILES) do needle.open(path) end
+touch.emit("start")
+
+if MODE == "check" then
+  local lines, failed = needle.extensions.report()
+  print("Needle " .. needle.version .. ": extensions in " .. nc.data_dir .. "/extensions and " .. nc.config_dir .. "/extensions")
+  for _, l in ipairs(lines) do print(l) end
+  local errors = 0
+  for _, e in ipairs(journal.entries) do
+    if e.kind == "error" then errors = errors + 1; print("error  " .. e.who .. ": " .. e.text .. (e.where and ("  (" .. e.where .. ")") or "")) end
+  end
+  print(failed == 0 and errors == 0 and "all good" or (failed .. " failed, " .. errors .. " errors"))
+  nc.quit((failed == 0 and errors == 0) and 0 or 1)
+elseif MODE == "test" then
+  dofile(nc.data_dir .. "/lua/testing.lua")
+end

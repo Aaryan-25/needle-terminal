@@ -1,0 +1,6 @@
+# A program extension: Needle starts `run` and talks to it through the bridge (lines of text).
+name: {{name}}
+about: A shell script extension that says hello. (Write here what it does.)
+kind: program
+run: sh main.sh
+version: 1

@@ -1,0 +1,179 @@
+-- docview.lua: the page. Draws a document and edits it with the keys every notepad has.
+--
+--   needle.main          the page on the screen (a DocView); needle.main.doc is the document in it
+--   needle.DocView       make more pages (a panels extension can put a second one beside the first)
+--   needle.docs          every open document, newest last
+--
+-- Drawing is cut into touch points so an extension can change one part and keep the rest:
+--   "page.draw_line"    (view, doc, l, x, y)   one line of words: colouring extensions replace this one
+--   "page.draw_cursor"  (view, doc, x, y, h)
+--   "page.margin"       (view, doc) → pixels   space on the left (a line-numbers extension makes room here)
+--   "page.draw_margin"  (view, doc, l, x, y, w) draws in that space, once per line
+
+local touch = require "touch"
+local Doc = require "doc"
+
+local DocView = needle.View:extend()
+DocView.name = "page"
+
+function DocView:init(doc)
+  self.doc = doc or Doc.new()
+  self.top = 1               -- the first line on the screen
+  self.left = 0              -- pixels scrolled to the right
+end
+
+-- ------------------------------------------------------------------ measuring
+-- tabs become spaces up to the next tab stop
+function DocView.expand(s)
+  if not s:find("\t", 1, true) then return s end
+  local tw, col, out = needle.look.tab_width, 0, {}
+  for ch in s:gmatch(utf8.charpattern) do
+    if ch == "\t" then
+      local n = tw - col % tw
+      out[#out + 1] = string.rep(" ", n); col = col + n
+    else out[#out + 1] = ch; col = col + 1 end
+  end
+  return table.concat(out)
+end
+
+function DocView:line_h() return needle.look.font:height() + 2 end
+function DocView:x_of(l, c) return needle.look.font:width(DocView.expand(self.doc.lines[l]:sub(1, c - 1))) end
+function DocView:rows() return math.max(1, math.floor((self.h or 600) / self:line_h()) - 1) end
+
+-- the line and byte under a point on the screen
+function DocView:spot(px, py)
+  local doc = self.doc
+  local l = math.max(1, math.min(#doc.lines, self.top + math.floor((py - self.y - 6) / self:line_h())))
+  local s, want = doc.lines[l], px - self.text_x + self.left
+  local c = 1
+  while c <= #s do
+    local nxt = Doc.right_of(s, c)
+    local mid = (self:x_of(l, c) + self:x_of(l, nxt)) / 2
+    if want < mid then break end
+    c = nxt
+  end
+  return l, c
+end
+
+-- scroll so the cursor can be seen
+function DocView:show_cursor()
+  local doc, rows = self.doc, self:rows()
+  if doc.l < self.top then self.top = doc.l end
+  if doc.l > self.top + rows - 1 then self.top = doc.l - rows + 1 end
+  local x, w = self:x_of(doc.l, doc.c), (self.w or 800) - (self.text_x and self.text_x - self.x or 0) - 20
+  if x < self.left then self.left = math.max(0, x - 40) end
+  if x > self.left + w then self.left = x - w + 40 end
+end
+
+-- ------------------------------------------------------------------ drawing
+touch.action("page.margin", "How much room the page leaves on its left (for line numbers and such).", function(view, doc)
+  return 12
+end, { args = "view, doc", answer = "pixels" })
+touch.action("page.draw_margin", "Draws in the left margin, once per line.", function(view, doc, l, x, y, w) end,
+  { args = "view, doc, line, x, y, w" })
+touch.action("page.draw_line", "Draws one line of the page's words.", function(view, doc, l, x, y)
+  needle.look.font:text(DocView.expand(doc.lines[l]), x, y, needle.look.text)
+end, { args = "view, doc, line, x, y" })
+touch.action("page.draw_cursor", "Draws the cursor.", function(view, doc, x, y, h)
+  nc.rect(x, y, 2, h, needle.look.cursor)
+end, { args = "view, doc, x, y, h" })
+
+function DocView:draw(x, y, w, h)
+  local doc, lh, font = self.doc, self:line_h(), needle.look.font
+  local margin = touch.call("page.margin", self, doc) or 12
+  self.text_x = x + margin
+  local l1, c1, l2, c2 = doc:selection()
+  for i = 0, math.floor(h / lh) + 1 do
+    local l = self.top + i
+    if l > #doc.lines then break end
+    local ly = y + 6 + i * lh
+    if l1 and l >= l1 and l <= l2 then                 -- the selection behind the words
+      local sx = (l == l1) and self:x_of(l, c1) or 0
+      local ex = (l == l2) and self:x_of(l, c2) or self:x_of(l, #doc.lines[l] + 1) + font:width(" ")
+      nc.rect(self.text_x + sx - self.left, ly, ex - sx, lh, needle.look.selection)
+    end
+    nc.clip(self.text_x, y, w - margin, h)
+    touch.call("page.draw_line", self, doc, l, self.text_x - self.left, ly)
+    nc.clip(x, y, w, h)
+    touch.call("page.draw_margin", self, doc, l, x, ly, margin)
+    if l == doc.l and needle.focus == self then
+      touch.call("page.draw_cursor", self, doc, self.text_x + self:x_of(l, doc.c) - self.left, ly, lh)
+    end
+  end
+end
+
+-- ------------------------------------------------------------------ typing and the mouse
+function DocView:text(t) self.doc:insert(t); self:show_cursor() end
+
+function DocView:mouse(kind, x, y, button, clicks)
+  if button and button ~= 1 then return end
+  if kind == "down" then
+    local l, c = self:spot(x, y)
+    if clicks == 2 then                                -- double click: the word
+      self.doc:set_cursor(l, c)
+      local wl, wc = self.doc:where("word-left")
+      local s = self.doc.lines[l]
+      local _, e = s:find("^[%w_\128-\255]*", c)
+      self.doc:set_cursor(wl, wc); self.doc:set_cursor(l, (e or c - 1) + 1, true)
+    elseif clicks >= 3 then                            -- triple: the line
+      self.doc:set_cursor(l, 1); self.doc:set_cursor(l, #self.doc.lines[l] + 1, true)
+    else
+      self.doc:set_cursor(l, c, nc.held().shift)
+    end
+    self.dragging = true
+  elseif kind == "move" and self.dragging then
+    local l, c = self:spot(x, y)
+    self.doc:set_cursor(l, c, true)
+  elseif kind == "up" then
+    self.dragging = false
+  end
+  nc.pointer("text")
+  nc.redraw()
+end
+
+function DocView:wheel(dx, dy)
+  self.top = math.max(1, math.min(#self.doc.lines, self.top - math.floor(dy * 3)))
+  self.left = math.max(0, self.left - math.floor(dx * 30))
+  nc.redraw()
+end
+
+-- ------------------------------------------------------------------ the notepad's commands and keys
+local function page() return needle.focus and needle.focus.doc and needle.focus end
+local function on_page() return page() ~= nil and not needle.views.top() and not needle.line.asking end
+local function cmd(name, about, keys, fn)
+  needle.command(name, about, function(...)
+    local v = page()
+    fn(v, v.doc, ...)
+    v:show_cursor()
+    nc.redraw()
+  end, on_page)
+  for k in keys:gmatch("[^ ]+") do needle.key(k, name) end
+end
+
+for _, m in ipairs { { "left", "left" }, { "right", "right" }, { "up", "up" }, { "down", "down" }, { "home", "home" },
+                     { "end", "end" }, { "word-left", "ctrl+left" }, { "word-right", "ctrl+right" },
+                     { "start", "ctrl+home" }, { "end-of-doc", "ctrl+end" } } do
+  local how, key = m[1], m[2]
+  cmd("move:" .. how, "Moves the cursor (" .. how .. ").", key, function(v, d) d:move(how, false) end)
+  cmd("select:" .. how, "Selects while moving (" .. how .. ").", key:gsub("^ctrl%+", "ctrl+shift+"):gsub("^(%a+)$", "shift+%1"),
+      function(v, d) d:move(how, true) end)
+end
+cmd("move:page-up", "One screen up.", "pageup", function(v, d) d:move("page-up", false, v:rows()); v.top = math.max(1, v.top - v:rows()) end)
+cmd("move:page-down", "One screen down.", "pagedown", function(v, d) d:move("page-down", false, v:rows()); v.top = math.min(#d.lines, v.top + v:rows()) end)
+cmd("select:all", "Selects everything.", "ctrl+a", function(v, d) d:select_all() end)
+cmd("delete:back", "Deletes the letter before the cursor (or the selection).", "backspace shift+backspace", function(v, d) d:delete("back") end)
+cmd("delete:forward", "Deletes the letter after the cursor (or the selection).", "delete", function(v, d) d:delete("forward") end)
+cmd("delete:word-back", "Deletes the word before the cursor.", "ctrl+backspace", function(v, d) d:delete("word-back") end)
+cmd("delete:word-forward", "Deletes the word after the cursor.", "ctrl+delete", function(v, d) d:delete("word-forward") end)
+cmd("newline", "Starts a new line.", "return keypad-enter shift+return", function(v, d) d:insert("\n") end)
+cmd("tab", "Types a tab.", "tab", function(v, d) d:insert("\t") end)
+cmd("undo", "Undoes the last change.", "ctrl+z", function(v, d) if not d:undo() then needle.say("Nothing to undo") end end)
+cmd("redo", "Does again what was undone.", "ctrl+y ctrl+shift+z", function(v, d) if not d:redo() then needle.say("Nothing to redo") end end)
+cmd("copy", "Copies the selection.", "ctrl+c", function(v, d) local t = d:selected_text(); if t ~= "" then nc.clipboard(t) end end)
+cmd("cut", "Cuts the selection.", "ctrl+x", function(v, d)
+  local t = d:selected_text()
+  if t ~= "" then nc.clipboard(t); d:delete("back") end
+end)
+cmd("paste", "Pastes.", "ctrl+v shift+insert", function(v, d) local t = nc.clipboard():gsub("\r\n", "\n"); if t ~= "" then d:insert(t) end end)
+
+return DocView

@@ -1,0 +1,9 @@
+# The extension menu. Every extension has a file like this one: it says what the extension is, before any of its
+# code runs. Lines are `field: value`; lines starting with # are notes for people.
+name: menu
+about: The extension menu (Ctrl+E). Every extension, what it needs, what failed and why, what happens, every touch point and who uses it, and how to make your own.
+kind: lua
+run: init.lua
+version: 1
+author: Needle
+key: ctrl+e

@@ -1,0 +1,59 @@
+-- look.lua: the font and the colours. Black paper, white letters, nothing else, until an extension says otherwise.
+--   needle.look.font            the font everything is written in (nc.font: :text, :width, :height)
+--   needle.look.background, .text, .dim, .selection, .cursor, .line_background   colours ("#rrggbb[aa]")
+-- They come from settings ("look.font_size", "look.text" …), so changing a setting changes the look at once.
+-- An extension can also just write needle.look.text = "#33ff66".
+
+local settings = require "settings"
+local touch = require "touch"
+
+local look = {}
+
+settings.define("look.font", "", "A TTF file to write with. Empty: fonts/needle.ttf, else your system's monospace font.")
+settings.define("look.fallback_fonts", "", "TTF files for letters the font lacks (other scripts, symbols), separated by commas.")
+settings.define("look.font_size", 17, "How big the letters are, in pixels.")
+settings.define("look.background", "#000000", "The paper.")
+settings.define("look.text", "#ffffff", "The letters.")
+settings.define("look.dim", "#8c8c8c", "Quiet things: the bottom line, hints.")
+settings.define("look.selection", "#ffffff38", "Behind selected words.")
+settings.define("look.cursor", "#ffffff", "The cursor.")
+settings.define("look.line_background", "#101010", "Behind the bottom line.")
+settings.define("look.tab_width", 4, "How many spaces a tab looks like.")
+
+-- the first font that exists: the setting, fonts/needle.ttf, the system's monospace, then common places
+local function find_font()
+  local want = settings.get("look.font")
+  local tries = { want ~= "" and want or nil, nc.data_dir .. "/fonts/needle.ttf" }
+  local p = io.popen("fc-match -f '%{file}' monospace 2>/dev/null")
+  if p then local f = p:read("*a"); p:close(); if f ~= "" then tries[#tries + 1] = f end end
+  for _, f in ipairs { "/usr/share/fonts/TTF/DejaVuSansMono.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+                       "/usr/share/fonts/dejavu/DejaVuSansMono.ttf", "/usr/share/fonts/liberation/LiberationMono-Regular.ttf" } do
+    tries[#tries + 1] = f
+  end
+  for _, f in ipairs(tries) do
+    if f then
+      local font = nc.font(f, settings.get("look.font_size"))
+      if font then return font, f end
+    end
+  end
+  error("no font found: put any .ttf file at " .. nc.data_dir .. "/fonts/needle.ttf")
+end
+
+function look.apply()
+  look.font, look.font_file = find_font()
+  local last = look.font                               -- a chain: font → first fallback → second …
+  for path in tostring(settings.get("look.fallback_fonts")):gmatch("[^,]+") do
+    local f = nc.font(path:match("^%s*(.-)%s*$"), settings.get("look.font_size"))
+    if f then last:fallback(f); last = f end
+  end
+  for _, k in ipairs { "background", "text", "dim", "selection", "cursor", "line_background", "tab_width" } do
+    look[k] = settings.get("look." .. k)
+  end
+  nc.redraw()
+end
+
+touch.on("setting.changed", function(name)
+  if name:match("^look%.") then look.apply() end
+end)
+
+return look

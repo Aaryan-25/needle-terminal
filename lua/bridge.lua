@@ -1,0 +1,189 @@
+-- bridge.lua: the pipe. Lets a program written in anything (Python, shell, C, Rust, a program in one of
+-- Mask's cages …) be a Needle extension. Needle starts it and they send each other lines of text.
+--
+-- A line is words separated by TABs. Inside a word, a real tab is written \t, a line break \n, a backslash \\.
+--
+-- What the program can send (it writes these to its output; anything it writes to its error output
+-- goes to the journal):
+--   say <words>                       show words on the bottom line
+--   log <words>                       write in the journal
+--   on <point>                        tell me when this touch point happens → "event <point> <args…>"
+--   command <name> <about>            a new command; when it runs Needle sends "run <name>"
+--   key <keys> <command>              a key for a command ("ctrl+alt+h")
+--   setting <name> <default> <about>  a setting, shown as "<extension>.<name>"
+--   call <id> <what> <args…>          ask Needle for something → "reply <id> ok <answers…>" or "reply <id> error <why>"
+--   bye                               I'm done (Needle stops it)
+--
+-- What Needle sends it:
+--   hello <protocol version> <its name>   once, at the start
+--   event <point> <args…>                 something it asked to hear about happened
+--   run <command> <args…>                 one of its commands was run
+--   reply <id> ok|error <…>               the answer to a call
+--
+-- The calls (<what>): see needle.bridge.calls below, or the BRIDGE tab of the extension menu.
+-- Lua extensions can add more: needle.bridge.add(name, about, fn [, needs_full_power]).
+-- Calls that need `power: full` in extension.txt: lua (run any Lua inside Needle).
+
+local touch = require "touch"
+local journal = require "journal"
+local settings = require "settings"
+local commands = require "commands"
+
+local bridge = { calls = {}, running = {}, PROTOCOL = 1 }
+
+-- ------------------------------------------------------------------ lines
+local function escape(s)
+  return (tostring(s):gsub("\\", "\\\\"):gsub("\t", "\\t"):gsub("\n", "\\n"))
+end
+local function unescape(s)
+  return (s:gsub("\\(.)", function(c) return c == "t" and "\t" or c == "n" and "\n" or c end))
+end
+function bridge.encode(...)
+  local out = {}
+  for i = 1, select("#", ...) do out[i] = escape((select(i, ...))) end
+  return table.concat(out, "\t") .. "\n"
+end
+function bridge.decode(line)
+  local out = {}
+  for word in (line .. "\t"):gmatch("(.-)\t") do out[#out + 1] = unescape(word) end
+  return out
+end
+
+-- how a touch point's arguments are sent: a document becomes its path, a table "(table)"
+local function plain(v)
+  if type(v) == "table" and v.lines then return v.path or "(new page)" end
+  if type(v) == "table" then return "(table)" end
+  if v == nil then return "" end
+  return tostring(v)
+end
+
+function bridge.send(rec, ...)
+  if not rec.program then return false end
+  rec.sent = (rec.sent or 0) + 1
+  return rec.program:write(bridge.encode(...))
+end
+
+-- ------------------------------------------------------------------ the calls a program can make
+-- bridge.add(name, about, fn(rec, args…) → answers…, needs_full)
+function bridge.add(name, about, fn, needs_full)
+  bridge.calls[name] = { name = name, about = about, fn = fn, full = needs_full, owner = touch.owner }
+end
+local function doc() return needle.main.doc end
+bridge.add("text", "→ all the words of the page", function() return doc():text() end)
+bridge.add("path", "→ the page's file (empty for a new page)", function() return doc().path or "" end)
+bridge.add("selection", "→ the selected words", function() return doc():selected_text() end)
+bridge.add("cursor", "→ line, column (in bytes)", function() return doc().l, doc().c end)
+bridge.add("set_cursor", "<line> <column>: move the cursor", function(_, l, c) doc():set_cursor(tonumber(l) or 1, tonumber(c) or 1) end)
+bridge.add("insert", "<words>: type words at the cursor", function(_, t) doc():insert(t or "") end)
+bridge.add("replace_all", "<words>: the page becomes these words", function(_, t)
+  local d = doc(); d:remove(1, 1, #d.lines, #d.lines[#d.lines] + 1); d:insert(t or "")
+end)
+bridge.add("open", "<path>: open a file", function(_, p) needle.open(p) end)
+bridge.add("save", "save the page", function() local ok, why = doc():save(); if not ok then error(why) end end)
+bridge.add("command", "<name> <args…>: run any command", function(_, name, ...) return plain(needle.run(name, ...)) end)
+bridge.add("setting", "<name> → its value", function(_, n) return plain(settings.get(n)) end)
+bridge.add("set", "<name> <value>: change a setting", function(_, n, v) settings.set(n, v) end)
+bridge.add("commands", "→ every command's name", function() return table.unpack(commands.names()) end)
+bridge.add("lua", "<code>: run Lua inside Needle → what it returns (needs power: full)", function(rec, code)
+  local fn, why = load(code, "=" .. rec.name .. " (bridge)", "t")
+  if not fn then error(why) end
+  local r = table.pack(fn())
+  for i = 1, r.n do r[i] = plain(r[i]) end
+  return table.unpack(r, 1, r.n)
+end, true)
+
+-- ------------------------------------------------------------------ one line from a program
+local handlers = {}
+function handlers.say(rec, words) needle.say(words or "") end
+function handlers.log(rec, words) journal.add("bridge", rec.name, words or "") end
+function handlers.on(rec, point)
+  touch.on(point, function(...)
+    local args = table.pack(...)
+    for i = 1, args.n do args[i] = plain(args[i]) end
+    bridge.send(rec, "event", point, table.unpack(args, 1, args.n))
+  end)
+end
+function handlers.command(rec, name, about)
+  needle.command(name, about or ("from " .. rec.name), function(...) bridge.send(rec, "run", name, ...) end)
+end
+function handlers.key(rec, keys, name) needle.key(keys, name) end
+function handlers.setting(rec, name, default, about) rec.api.setting(name, default, about) end
+function handlers.call(rec, id, what, ...)
+  local c = bridge.calls[what]
+  if not c then return bridge.send(rec, "reply", id, "error", "no call named \"" .. tostring(what) .. "\"") end
+  if c.full and rec.power ~= "full" then
+    return bridge.send(rec, "reply", id, "error", "\"" .. what .. "\" needs `power: full` in extension.txt")
+  end
+  local r = table.pack(pcall(c.fn, rec, ...))
+  if r[1] then bridge.send(rec, "reply", id, "ok", table.unpack(r, 2, r.n))
+  else bridge.send(rec, "reply", id, "error", tostring(r[2])) end
+end
+function handlers.bye(rec) bridge.stop(rec, "it said bye") end
+
+local function handle(rec, line)
+  rec.heard = (rec.heard or 0) + 1
+  local words = bridge.decode(line)
+  local h = handlers[words[1]]
+  if not h then
+    journal.add("error", rec.name, "sent a line Needle doesn't understand: " .. line:sub(1, 120))
+    return
+  end
+  touch.guard(rec.name, h, rec, table.unpack(words, 2))
+end
+
+-- ------------------------------------------------------------------ starting and stopping
+function bridge.start(rec)
+  local p, why = nc.run({ "sh", "-c", rec.run }, { folder = rec.dir,
+    env = { "NEEDLE=1", "NEEDLE_EXTENSION=" .. rec.name, "NEEDLE_PROTOCOL=" .. bridge.PROTOCOL } })
+  if not p then return false, "couldn't start `" .. rec.run .. "`: " .. tostring(why) end
+  rec.program, rec.inbox, rec.err_inbox, rec.sent, rec.heard = p, "", "", 0, 0
+  bridge.running[rec] = true
+  bridge.send(rec, "hello", bridge.PROTOCOL, rec.name)
+  return true
+end
+
+function bridge.stop(rec, why)
+  if not rec.program then return end
+  bridge.send(rec, "bye")
+  rec.program:kill()
+  rec.program = nil
+  bridge.running[rec] = nil
+  if why then journal.add("bridge", rec.name, "stopped: " .. why) end
+end
+
+-- every tick: read what each program said, and notice programs that ended
+touch.on("tick", function()
+  for rec in pairs(bridge.running) do
+    local p = rec.program
+    local alive, code = p:alive()                         -- asked first: what it said before ending is still read
+    local out = p:read()
+    if out then rec.inbox = rec.inbox .. out end
+    for line in rec.inbox:gmatch("([^\n]*)\n") do if line ~= "" and rec.program then handle(rec, line) end end
+    rec.inbox = rec.inbox:match("[^\n]*$")
+    local err = p:read_errors()
+    if err then
+      rec.err_inbox = rec.err_inbox .. err
+      for line in rec.err_inbox:gmatch("([^\n]*)\n") do
+        journal.add("says", rec.name, line); rec.last_said = line
+      end
+      rec.err_inbox = rec.err_inbox:match("[^\n]*$")
+    end
+    if not alive and rec.program then
+      bridge.running[rec] = nil
+      rec.program = nil
+      if code == 0 then
+        rec.status, rec.why = "stopped", "its program ended (exit code 0)"
+        journal.add("bridge", rec.name, rec.why)
+        needle.extensions.clean(rec)
+      else
+        local text = "its program ended with exit code " .. code .. (rec.last_said and (": " .. rec.last_said) or "")
+        journal.add("error", rec.name, text)
+        rec.status, rec.why, rec.error = "failed", text, text
+        needle.extensions.clean(rec)
+      end
+      nc.redraw()
+    end
+  end
+end)
+
+return bridge

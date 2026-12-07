@@ -1,0 +1,33 @@
+-- the notepad itself: typing, moving, selecting, undo, saving, opening
+local d = needle.main.doc
+test.type("hello world")
+test.check(d.lines[1] == "hello world", "typing")
+test.key("ctrl+left"); test.key("ctrl+shift+right")
+test.check(d:selected_text() == "world", "word select (got '" .. d:selected_text() .. "')")
+test.type("needle")
+test.check(d.lines[1] == "hello needle", "typing replaces the selection")
+test.type("\nsecond")
+test.check(#d.lines == 2 and d.lines[2] == "second", "new line")
+test.key("ctrl+z")
+test.check(d.lines[2] == "" or #d.lines == 1 or d.lines[2] ~= "second", "undo the last typing")
+test.key("ctrl+y")
+test.check(d.lines[2] == "second", "redo")
+test.key("backspace")
+test.check(d.lines[2] == "secon", "backspace")
+test.key("ctrl+a"); test.key("ctrl+c")
+test.check(nc.clipboard() == "hello needle\nsecon", "copy everything")
+-- unicode
+test.key("ctrl+end"); test.type(" नमस्ते")
+test.key("left"); test.key("backspace")
+test.check(utf8.len(d.lines[2]) ~= nil, "letters stay whole when moving and deleting")
+-- save and open
+local path = nc.config_dir .. "/note.txt"
+test.check(d:save(path), "save")
+local f = io.open(path); local all = f:read("a"); f:close()
+test.check(all == d:text() .. "\n", "saved words")
+needle.show(needle.Doc.new())
+needle.open(path)
+test.check(needle.main.doc.lines[1] == "hello needle", "open")
+test.check(not needle.main.doc:modified(), "a freshly opened file isn't modified")
+test.draw()
+test.check(not test.journal_has("failed to draw"), "draws")

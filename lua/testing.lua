@@ -1,0 +1,41 @@
+-- testing.lua: what `needle --test FILE.lua` gives a test (only in test mode, never otherwise).
+--   test.key("ctrl+s")           press a key            test.type("words\nmore")   type (\n presses Return)
+--   test.check(ok, "what")       one check              test.wait(seconds [, until_fn])  let time pass (programs run)
+--   test.click(x, y [, clicks])  click                  test.draw()                draw once (to catch drawing errors)
+--   test.extension(name)         its record             test.journal_has(words)    did the journal say it?
+-- The test ends by itself when the file ends; Needle quits with 1 if anything failed.
+
+test = { passed = 0, failed = 0, name = TEST_FILE:match("[^/]+$") }
+
+function test.key(k) needle_event("key", k); needle_event("tick") end
+function test.type(s)
+  for ch in s:gmatch(utf8.charpattern) do
+    if ch == "\n" then test.key("return") else needle_event("text", ch) end
+  end
+  needle_event("tick")
+end
+function test.click(x, y, clicks) needle_event("mouse_down", x, y, 1, clicks or 1); needle_event("mouse_up", x, y, 1) end
+function test.draw() needle_event("draw") end
+function test.check(ok, what)
+  if ok then test.passed = test.passed + 1
+  else test.failed = test.failed + 1; print("  FAIL  " .. test.name .. ": " .. what) end
+end
+function test.wait(seconds, until_fn)
+  local stop = nc.time() + seconds
+  while nc.time() < stop do
+    needle_event("tick")
+    if until_fn and until_fn() then return true end
+    nc.sleep(0.01)
+  end
+  return until_fn == nil
+end
+function test.extension(name) return needle.extensions.by_name[name] end
+function test.journal_has(words)
+  for _, e in ipairs(needle.journal.entries) do if e.text:find(words, 1, true) then return true end end
+  return false
+end
+
+local ok, err = xpcall(dofile, debug.traceback, TEST_FILE)
+if not ok then test.failed = test.failed + 1; print("  FAIL  " .. test.name .. " stopped: " .. tostring(err)) end
+print(string.format("%s %s: %d passed, %d failed", test.failed == 0 and "ok  " or "FAIL", test.name, test.passed, test.failed))
+nc.quit(test.failed == 0 and 0 or 1)

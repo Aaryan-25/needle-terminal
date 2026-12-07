@@ -1,0 +1,41 @@
+# Needle: `make` builds ./needle next to lua/, extensions/ and docs/, so it runs from here.
+# `make test` runs every test in tests/ with no window on screen. `make install` puts it in ~/.local
+# (PREFIX=/usr/local with sudo for everyone).
+# Needs: a C compiler, make, pkg-config, SDL3, and the OpenGL ES 3 headers (see README.md). Lua comes with it.
+
+CC      ?= cc
+PREFIX  ?= $(HOME)/.local
+CFLAGS  ?= -O2 -g
+CFLAGS  += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+           -Isrc -Ivendor -Ivendor/lua -DLUA_USE_LINUX $(shell pkg-config --cflags sdl3 glesv2)
+LDLIBS  += $(shell pkg-config --libs sdl3 glesv2) -lm -ldl
+
+SRC     := $(wildcard src/*.c)
+LUA_SRC := $(wildcard vendor/lua/*.c)
+LUA_OBJ := $(LUA_SRC:.c=.o)
+
+all: needle
+
+# Lua is compiled once into .o files (it never changes); Needle's own C every time
+vendor/lua/%.o: vendor/lua/%.c
+	$(CC) -O2 -std=gnu99 -DLUA_USE_LINUX -w -c $< -o $@
+
+needle: $(SRC) src/needle.h $(LUA_OBJ)
+	$(CC) $(CFLAGS) -o $@ $(SRC) $(LUA_OBJ) $(LDLIBS)
+
+test: needle
+	@fail=0; for t in tests/*.lua; do NEEDLE_CONFIG=$$(mktemp -d) ./needle --test $$t || fail=1; done; \
+	if [ $$fail = 0 ]; then echo "all tests passed"; else echo "SOME TESTS FAILED"; exit 1; fi
+
+check: needle
+	./needle --check
+
+install: needle
+	install -Dm755 needle $(DESTDIR)$(PREFIX)/bin/needle
+	mkdir -p $(DESTDIR)$(PREFIX)/share/needle
+	cp -r lua extensions docs fonts $(DESTDIR)$(PREFIX)/share/needle/
+
+clean:
+	rm -f needle vendor/lua/*.o
+
+.PHONY: all test check install clean

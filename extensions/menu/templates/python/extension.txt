@@ -1,0 +1,6 @@
+# A program extension: Needle starts `run` and talks to it through the bridge (lines of text).
+name: {{name}}
+about: A Python extension that counts the words on the page. (Write here what it does.)
+kind: program
+run: python3 -u main.py
+version: 1

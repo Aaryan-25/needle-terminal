@@ -1,0 +1,7 @@
+# What Needle reads before running any of this extension's code.
+name: {{name}}
+about: Says hello. (Write here what your extension does: the extension menu shows it.)
+kind: lua
+run: init.lua
+version: 1
+# needs: other-extension, another-one     (they load first; if one is off, this one waits)
