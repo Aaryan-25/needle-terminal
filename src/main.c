@@ -194,7 +194,7 @@ int main(int argc, char **argv) {
     double last_frame = 0, next_tick = 0;
     while (!WANT_QUIT) {
         double t = now_seconds();
-        int wait_ms = (WANT_DRAW || WANT_FRAMES) ? 0 : (int) ((next_tick - t) * 1000);
+        int wait_ms = (WANT_DRAW || WANT_FRAMES || WANT_GLASS_FRAMES) ? 0 : (int) ((next_tick - t) * 1000);
         if (wait_ms < 0) wait_ms = 0;
         if (wait_ms > 500) wait_ms = 500;
         if (stop_asked == 1) { stop_asked = 2; send("quit", NULL); }   /* Ctrl+C in the terminal: like closing the window */
@@ -218,6 +218,8 @@ int main(int argc, char **argv) {
                 if (spent < 1.0 / 60) SDL_Delay((Uint32) ((1.0 / 60 - spent) * 1000));
             }
             last_frame = now_seconds();
+        } else if (WANT_GLASS_FRAMES && glass_gpu()) {
+            glass_show();                                       /* the same picture, through a moving glass */
         }
     }
     send("bye", NULL);

@@ -14,7 +14,7 @@
 #include "stb_image.h"
 
 SDL_Window *WIN;
-bool WANT_FRAMES, WANT_DRAW = true, WANT_QUIT;
+bool WANT_FRAMES, WANT_GLASS_FRAMES, WANT_DRAW = true, WANT_QUIT;
 int EXIT_CODE;
 const char *DATA_DIR = "./";
 
@@ -199,8 +199,15 @@ static int l_picture_gc(lua_State *L) { Picture *p = check_picture(L); stbi_imag
 
 /* ------------------------------------------------------------------ the window */
 static int l_redraw(lua_State *L) { WANT_DRAW = true; return 0; }
-/* nc.frames(true): draw every frame (animations); nc.frames(false): only when something changed */
-static int l_frames(lua_State *L) { WANT_FRAMES = lua_toboolean(L, 1); return 0; }
+/* nc.show_now(): put what's drawn on the screen this moment, through the glass (tests use it to see the glass) */
+static int l_show_now(lua_State *L) { glass_show(); return 0; }
+/* nc.frames(true): draw every frame (animations); nc.frames("glass"): only the glass moves, so each frame shows the
+ * last picture through it again, without drawing the page (cheap); nc.frames(false): only when something changed */
+static int l_frames(lua_State *L) {
+    if (lua_type(L, 1) == LUA_TSTRING && !strcmp(lua_tostring(L, 1), "glass")) { WANT_FRAMES = false; WANT_GLASS_FRAMES = true; }
+    else { WANT_FRAMES = lua_toboolean(L, 1); WANT_GLASS_FRAMES = false; }
+    return 0;
+}
 /* nc.quit([exit_code]) */
 static int l_quit(lua_State *L) { WANT_QUIT = true; EXIT_CODE = (int) luaL_optinteger(L, 1, 0); return 0; }
 static int l_title(lua_State *L) { if (WIN) SDL_SetWindowTitle(WIN, luaL_checkstring(L, 1)); return 0; }
@@ -486,7 +493,7 @@ void door_open(lua_State *L) {
     luaL_newlib(L, ((luaL_Reg[]){
         {"rect", l_rect}, {"clip", l_clip}, {"size", l_size},
         {"font", l_font}, {"picture", l_picture}, {"picture_from_pixels", l_picture_from_pixels}, {"pixels", l_pixels}, {"from_base64", l_from_base64},
-        {"redraw", l_redraw}, {"frames", l_frames}, {"quit", l_quit}, {"title", l_title}, {"fullscreen", l_fullscreen}, {"window_size", l_window_size},
+        {"redraw", l_redraw}, {"show_now", l_show_now}, {"frames", l_frames}, {"quit", l_quit}, {"title", l_title}, {"fullscreen", l_fullscreen}, {"window_size", l_window_size},
         {"pointer", l_pointer}, {"time", l_time}, {"held", l_held}, {"sleep", l_sleep}, {"clipboard", l_clipboard},
         {"glass", l_glass}, {"glass_layers", l_glass_layers}, {"glass_value", l_glass_value}, {"gpu", l_gpu}, {"can_shape", l_can_shape},
         {"list", l_list}, {"info", l_info}, {"make_folder", l_make_folder}, {"real_path", l_real_path}, {"set_mode", l_set_mode},

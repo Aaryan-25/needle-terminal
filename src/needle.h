@@ -80,6 +80,7 @@ void watch_poll(void (*fn)(const char *path, const char *kind));
 extern SDL_Window *WIN;
 extern bool WANT_FRAMES;      /* Lua asked for frames all the time (an animation, the glass moving) */
 extern bool WANT_DRAW;        /* something changed: draw once */
+extern bool WANT_GLASS_FRAMES; /* only the glass moves: show the last picture through it again, every frame */
 extern bool WANT_QUIT;
 extern int EXIT_CODE;          /* nc.quit(code): what needle returns (tests use it) */
 extern const char *DATA_DIR;  /* where lua/, extensions/, docs/ are */

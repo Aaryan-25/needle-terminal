@@ -1,0 +1,6 @@
+name: colours
+about: Colours code by what it is: keywords, words in quotes, comments, numbers. Lua, C/C++, Python, JavaScript/TypeScript, shell, JSON, Markdown. A black-and-white look (mono) or real colours.
+kind: lua
+run: init.lua
+version: 1
+author: Needle

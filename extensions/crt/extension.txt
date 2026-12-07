@@ -1,0 +1,7 @@
+name: crt
+about: An old CRT screen over everything, like cool-retro-term: curved glass, scanlines, glow, burn-in, flicker, static, colour fringes, a phosphor colour. Every part is a setting. Ctrl+Alt+C turns it on and off.
+kind: lua
+run: init.lua
+version: 1
+author: Needle
+key: ctrl+alt+c

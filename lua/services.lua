@@ -6,7 +6,7 @@
 --                                          "file.changed" (path, kind: changed / made / gone / moved)  watch:stop()
 --   needle.glass(shader [, order])         this extension's layer of the glass (true, or false + why);
 --   needle.glass(nil)                      removes it. Layers stack: lower order first. (See glass.c.)
---   needle.animate(true / false)           draw every frame while something moves
+--   needle.animate(true / "glass" / false) draw every frame while something moves ("glass": only the glass)
 -- Each belongs to the extension that asked (touch.owner), runs as it (errors are its errors), and goes when it's off.
 
 local touch = require "touch"
@@ -86,9 +86,18 @@ function services.glass(shader, order)
 end
 
 -- ------------------------------------------------------------------ animating
+-- needle.animate(true): the page is drawn every frame; needle.animate("glass"): only the glass moves (cheaper);
+-- needle.animate(false): stop. Frames come while anyone wants them; drawing the page wins over glass-only.
+local function frames()
+  local mode = false
+  for _, how in pairs(services.animating) do
+    if how == "glass" then mode = mode or "glass" else mode = true end
+  end
+  nc.frames(mode)
+end
 function services.animate(on)
-  services.animating[touch.owner] = on and true or nil
-  nc.frames(next(services.animating) ~= nil)
+  services.animating[touch.owner] = on and (on == "glass" and "glass" or true) or nil
+  frames()
 end
 
 -- ------------------------------------------------------------------ taking it all back
@@ -96,7 +105,7 @@ function services.remove_owner(owner)
   for _, t in ipairs(services.timers) do if t.owner == owner then t.stopped = true end end
   for i = #services.watches, 1, -1 do if services.watches[i].owner == owner then services.watches[i]:stop() end end
   if services.layers[owner] then services.layers[owner] = nil; if nc.gpu() then nc.glass(owner, "") end end
-  if services.animating[owner] then services.animating[owner] = nil; nc.frames(next(services.animating) ~= nil) end
+  if services.animating[owner] then services.animating[owner] = nil; frames() end
 end
 
 -- what an extension has (for the menu)
