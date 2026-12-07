@@ -7,6 +7,7 @@ local make = {}
 local CODE = { lua = "init.lua", shell = "main.sh", python = "main.py" }
 
 function make.create(template, name)
+  if name == "needle" then return nil, "\"needle\" is Needle's own name" end
   local from = ext.file("templates/" .. template)
   local to = nc.config_dir .. "/extensions/" .. name
   if nc.info(to) then return nil, "there's already a folder called " .. name .. " in " .. nc.config_dir .. "/extensions" end
@@ -29,6 +30,7 @@ function make.ask(template, menu)
   needle.ask { label = "Name for the new extension (letters, numbers, - and _): ", done = function(name)
     if name == "" then return end
     if not name:match("^[%w_%-]+$") then return needle.say("\"" .. name .. "\" can only have letters, numbers, - and _", 6) end
+    if name == "needle" then return needle.say("\"needle\" is Needle's own name: pick another", 6) end
     local code, why = make.create(template, name)
     if not code then return needle.say("Couldn't make it: " .. why, 8) end
     menu.close()

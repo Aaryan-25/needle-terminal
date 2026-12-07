@@ -28,8 +28,13 @@ make
 ./needle                 an empty page            ./needle notes.txt     open a file
 ./needle --safe          no extensions at all     ./needle --check       what loaded, what failed (a terminal report)
 make test                every check, no window   make install           into ~/.local (PREFIX=/usr/local for everyone)
-NEEDLE_DRAW=plain ./needle   never use the GPU
+NEEDLE_DRAW=plain ./needle   never use the GPU      NEEDLE_SIZE=480x320 ./needle   a small window
 ```
+
+**Raspberry Pi and small screens.** It builds the same way on a Pi (build SDL3 there first). A Pi 4 or 5 gets the
+GPU and the glass; a Pi 3 or older draws plain (everything works except glass shaders). Any screen Linux treats
+as a screen works (HDMI, DSI, most SPI screens): set `NEEDLE_SIZE` and a smaller `look.font_size`. A display
+that isn't a screen to Linux (a small I2C OLED) needs an extension that sends `nc.pixels` to it.
 
 ## Keys
 Ctrl+N new · Ctrl+O open (Tab completes) · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+Q quit ·
@@ -78,12 +83,13 @@ lua/                 Needle itself, in Lua: everything an extension can change
 └── testing.lua      what `needle --test` gives a test
 extensions/menu/     the extension menu: an ordinary extension (init.lua, tabs.lua, make.lua, templates/)
 docs/EXTENSIONS.md   the guide
-tests/               `make test`: the notepad, the extension system, the glass
+tests/               `make test`: the notepad, the extension system, the glass, every bug the audit found
 vendor/              Lua 5.4.7 (MIT), stb_truetype and stb_image (public domain / MIT)
 ```
 Three rules keep it easy to follow: **C never decides what anything does** (it only names events and passes them
 to Lua); **everything Needle does goes through a touch point**; **only `extensions.lua` loads code**, and
-everything an extension makes is owned by it, so turning it off removes all of it.
+everything an extension makes through Needle is owned by it, so turning it off removes it (see the guide for
+what Needle can't see).
 
 | To change … | Look in |
 |---|---|

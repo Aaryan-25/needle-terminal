@@ -14,13 +14,17 @@ my-thing/
 └── init.lua          its code (or any program: main.py, main.sh, a binary …)
 ```
 
-Put the folder in `~/.config/needle/extensions/`. Needle finds it at start (or when you open Ctrl+E).
+Put the folder in `~/.config/needle/extensions/`. Needle finds it at start, or when you open Ctrl+E (which also
+turns it on, unless you turned it off before).
 There are two kinds:
 
 - **lua**: Needle runs `init.lua` inside itself. It can do *anything* Needle's own code does: change any touch
-  point, draw anything, read and write any file, start programs. The fastest kind.
+  point, draw anything, read and write any file, start programs. The fastest kind, and the one with no walls:
+  a Lua extension is code you trust, like any program you run.
 - **program**: Needle starts any program and talks to it with lines of text, through the **bridge**. Write it in
-  Python, shell, C, Rust, anything. It can live in one of Mask's cages. Slower to talk to, but separate.
+  Python, shell, C, Rust, anything. It can live in one of Mask's cages. Slower to talk to, and separate. Today a
+  program hears about touch points *after* they happen and can ask Needle to do things, but it can't stop or
+  replace a touch point, or draw on the screen itself: for those, pair it with a small Lua extension.
 
 The extensions that come with Needle live in Needle's own `extensions/` folder, made the same way. One of yours
 with the same name replaces it.
@@ -52,7 +56,10 @@ version: 1
 author: you
 power: full                  program only: may also run any Lua inside Needle (the "lua" call)
 key: ctrl+alt+h              just a note for people: its main key
+needle: 1.0                  the oldest Needle it works with (a newer one is needed: it fails, saying so)
+x_anything: …                your own fields: kept for your code (rec.x_anything), never called mistakes
 ```
+The name `needle` is taken: it's Needle's own.
 
 ## How an extension happens here
 
@@ -73,8 +80,11 @@ When Needle starts, this is the order of everything:
 6. From then on, every key, letter, click and frame goes through touch points, and the hooks run.
 
 Every step is written in the **journal** (Ctrl+E → 3). Turning an extension off later (Space in Ctrl+E) takes
-away every hook, command, key, overlay and program it made, and puts to sleep whatever needs it. Turning it on
-again, or reloading it (R, or just saving one of its files), runs it fresh.
+away what it made through Needle: its hooks, commands (a command it replaced comes back), keys, views,
+overlays, the touch points it defined, the calls it gave the bridge, its `needle.animate`, and its program.
+Whatever needs it goes to sleep. What it changed *directly* (a field of `needle.look`, a function it swapped
+in `needle`, a glass shader, a program it started itself with `nc.run`) Needle can't see: undo those in
+`ext.cleanup`. Turning it on again, or reloading it (R, or just saving one of its files), runs it fresh.
 
 ## Touch points
 
@@ -113,10 +123,13 @@ needle.emit("hello.done")
 ```
 
 ### The points Needle comes with
-- typing and keys: `key`, `text`, `command`, `key_up`
-- the document: `doc.insert`, `doc.remove`, `doc.open`, `doc.save`, `doc.changed`, `doc.moved`
+- typing and keys: `key` (keys, repeating), `text`, `command`, `key_up`, `composing` (an input method's typing in
+  progress)
+- the document: `doc.insert`, `doc.remove`, `doc.open`, `doc.save`, `doc.moved`, and `doc.changed` (doc, change),
+  sent for every change, undo and redo too, with `change = {kind = "insert"/"remove", l, c, to_l, to_c, text,
+  undo, redo}`
 - the page: `page.draw_line`, `page.draw_cursor`, `page.margin`, `page.draw_margin`, `page.shown`, `open`, `drop`
-- the screen: `draw`, `layout`, `draw.line`, `mouse`, `wheel`, `status`
+- the screen: `draw`, `layout`, `draw.line`, `mouse`, `wheel`, `touch` (fingers), `resized`, `status`
 - Needle itself: `start`, `tick`, `focus`, `quit`, `bye`, `setting.changed`, `extension.loaded`
 
 ## The needle table
@@ -137,6 +150,7 @@ screen      needle.View:extend()  needle.overlay(v)  needle.close_overlay(v)  ne
             needle.look.font  needle.look.text / background / dim / selection / cursor
 the rest    needle.journal.add(kind, who, text)   needle.extensions (list, by_name, turn_on/off, reload)
             needle.bridge.add(name, about, fn)    needle.wake_in(seconds)   needle.menu (the extension menu)
+            needle.animate(true/false)  (draw every frame while you move something; off by itself when you're off)
 ```
 
 A Lua extension also gets its own table as `...`:
@@ -159,17 +173,23 @@ Plain Lua works too: `io` (files), `os`, `string`, `table`, `require` (your own 
 
 ```
 drawing     nc.rect(x, y, w, h, "#rrggbb[aa]")   nc.clip(x, y, w, h) / nc.clip()   nc.size() → w, h
-            nc.redraw()  nc.frames(true)  (draw every frame: animations)   nc.save_picture(path)
+            nc.redraw()   nc.save_picture(path)   (to draw every frame, use needle.animate(true))
+            nc.pixels([x, y, w, h]) → w, h, bytes   what's on the screen so far, R G B A per pixel, row by row:
+            send it to another screen (a tiny OLED), record it, or look at it
 letters     nc.font(path, size) → font:text(words, x, y, colour) → x   font:width(words)   font:height()
-            font:fallback(other_font)  (letters it lacks come from other: Hindi, symbols …)
-pictures    nc.picture(path) → pic:size() → w, h   pic:draw(x, y [, w, h])   (PNG, JPG, BMP, GIF's first frame …)
-the glass   nc.glass(shader_source) → true | false, why   nc.glass_value(name, number)   nc.gpu()
-window      nc.title(words)  nc.fullscreen(true)  nc.pointer("text" | "hand" | "arrow" | …)  nc.quit()
-            nc.clipboard() / nc.clipboard(text)   nc.time()   nc.held() → {ctrl, shift, alt, super}
-files       nc.list(folder) → { {name=, folder=}, … }   nc.info(path) → {size, modified, folder}
-            nc.make_folder(path)
-programs    nc.run({"cmd", "arg"}, {folder=, env={"K=V"}}) → p   p:write(text)  p:read()  p:read_errors()
-            p:alive() → true | false, exit_code   p:kill()  p:close_input()   (never waits: read gives what's there)
+            font:fallback(other_font)  (letters it lacks come from other; a circle of fonts is refused)
+pictures    nc.picture(path) → pic   nc.picture_from_pixels(w, h, bytes) → pic   (made in memory)
+            pic:size() → w, h   pic:draw(x, y [, w, h])   (PNG, JPG, BMP, GIF's first frame …)
+the glass   nc.glass(shader_source) → true | false, why   nc.glass_value(name, a [, b, c, d])   nc.gpu()
+window      nc.title(words)  nc.fullscreen(true)  nc.window_size() → w, h  nc.window_size(w, h)  nc.quit()
+            nc.pointer("text" | "hand" | "arrow" | …)  nc.clipboard() / nc.clipboard(text)  nc.time()
+            nc.held() → {ctrl, shift, alt, super}
+files       nc.list(folder) → { {name=, folder=}, … }   nc.info(path) → {size, modified, folder, file, mode}
+            nc.make_folder(path)   nc.real_path(path)   nc.set_mode(path, mode)
+programs    nc.run({"cmd", "arg"}, {folder=, env={"K=V"}}) → p   (never waits for anything:)
+            p:write(text) → how many bytes it took now (send the rest later), or nil when it stopped listening
+            p:read() / p:read_errors() → what arrived (at most 64 KB), "" for nothing yet, nil when it closed
+            p:alive() → true | false, exit_code   p:kill()   p:close_input()   p:close() (stop it and let it go)
 places      nc.data_dir (Needle's files)   nc.config_dir (~/.config/needle)   nc.home
 ```
 
@@ -223,13 +243,17 @@ void main() {
   color = texture(u_screen, uv) * line;
 }]])
 nc.glass_value("curve", 0.08)
-nc.frames(true)                 -- if it moves by itself (flicker, u_time), draw every frame
+needle.animate(true)            -- if it moves by itself (flicker, u_time), draw every frame
 ```
 
-Already there for you: `u_screen` (what Needle drew), `u_size` (pixels), `u_time` (seconds), `v_uv` (where you
-are, 0 to 1), `color` (what to show). A shader with a mistake doesn't change anything: `nc.glass` answers
-false and the reason (the GPU's error message, with its line). With no GPU (`nc.gpu()` is false) there's no glass,
-and drawing stays plain. `nc.glass("")` puts the plain glass back; do that in `ext.cleanup`.
+Already there for you: `u_screen` (what Needle drew), `u_previous` (what the glass showed last frame: for
+burn-in, trails, phosphor glow), `u_size` (pixels), `u_time` (seconds), `v_uv` (where you are, 0 to 1), `color`
+(what to show). `nc.glass_value(name, a, b, c, d)` gives one to four numbers: declare them as `float`, `vec2`,
+`vec3` or `vec4`. A shader with a mistake doesn't change anything: `nc.glass` answers false and the reason (the
+GPU's error message; its line numbers count from your shader's first line). With no GPU (`nc.gpu()` is false,
+as on a Raspberry Pi 3 or older) there's no glass, and drawing stays plain. There's one glass at a time: the
+last `nc.glass` wins. `nc.glass("")` puts the plain glass back; do that in `ext.cleanup`.
+Use `needle.animate(true)` (not `nc.frames`) when it moves by itself.
 
 ## Program extensions and the bridge
 
@@ -262,20 +286,33 @@ The calls (`call 1 text` → `reply 1 ok <the words>`): `text`, `path`, `selecti
 (needs `power: full`). Ctrl+E → 4 lists them, with any added by Lua extensions
 (`needle.bridge.add(name, about, function(rec, …) return answers end)`).
 
-A program that ends with exit code 0 is *stopped*; any other code is *failed*, with its last error line as the
-reason. In a cage: `run: mask run <cage> -- python3 main.py`.
+A program that ends with exit code 0, or says `bye`, is *stopped*; any other code is *failed*, with its last
+error line as the reason. Its commands and hooks go with it. Lines waiting for a slow program are kept for it
+(up to 4 MB; past that it's stopped as stuck), and a program that floods is read 500 lines a tick, so neither
+can freeze Needle. In a cage: `run: mask run <cage> -- python3 main.py`.
+
+**power.** Without `power: full`, a program can't use the `lua` call, and while any of its calls runs it can't
+save or change files in Needle's folder or any extension's (so it can't rewrite itself into Lua). That's a fence
+against mistakes and simple tricks, not a wall: a program runs as you and can write files on its own. The only
+real wall is a cage.
 
 ## When something fails
 
-Nothing an extension does can stop Needle:
+Needle is built so that an extension's mistakes stay that extension's:
 
 - **a mistake in extension.txt**: listed in Ctrl+E under its extension, with the line
 - **a mistake in the code** (it won't even run): the extension *fails*; Ctrl+E shows the message, file and line
 - **an error while loading**: it fails, and everything it made so far is taken away again
 - **an error later** (in a hook, a command, while drawing): Needle writes it in the journal (with the whole
   traceback) and carries on. A failing `before`/`after` is skipped; a failing `replace` falls back to the
-  original; a view that fails to draw says so in its place. The extension stays on, marked with its error count
-- **a program that crashes**: it *fails*, with its exit code and the last thing it wrote on its error output
+  original (unless it had already called it, so nothing happens twice); a view that fails to draw says so in its
+  place, and a layout area that makes no sense is skipped. The extension stays on, marked with its error count
+- **code that runs too long** (an endless loop): after 2 seconds it's stopped with an error, like any other
+- **a program that crashes, floods or stops listening**: it *fails* (or is read a bit at a time); Needle goes on
+
+What Needle can't stop: a Lua extension has your power, so it *can* end Needle on purpose (`os.exit`), delete
+files, or replace Needle's own functions. Lua extensions are code you trust; run the ones you don't as programs
+in a cage. If Needle ever stops answering, Ctrl+C (or `kill`) twice ends it.
 
 To find it: **Ctrl+E**. EXTENSIONS shows what failed and why; **J** shows only that extension in the journal;
 **Enter** on a failure opens the file at the line. `needle --check` prints the same from a terminal.
@@ -290,8 +327,8 @@ These keep any number of extensions understandable:
    then turning it off really undoes it.
 3. **Name things after yourself**: commands `NAME:verb`, settings `NAME.thing` (ext.setting does it),
    your own touch points `NAME.something`. Then the menu can show who did what.
-4. **Undo what you did** that Needle can't see: a glass shader, a file you started, a program you ran
-   yourself. Put it in `ext.cleanup`.
+4. **Undo what you did** that Needle can't see: a glass shader, a colour you set in `needle.look`, a function you
+   swapped, a program you ran yourself with `nc.run`. Put it in `ext.cleanup`.
 5. **Say what you need** with `needs:` instead of hoping the other one loaded first.
 6. **Make your own touch points** for the things other extensions might want to change. Then your extension
    is as moddable as Needle.
@@ -311,7 +348,8 @@ How the extensions planned for Needle fit in (none of these is built yet):
   `needle.settings.list` (every setting with its about), in an overlay
 - **start screen / dashboard** (like Neovim's): an overlay opened on `start` when no file was given, with
   commands for new / open / recent / extensions
-- **CRT screen**: the glass (`nc.glass`, `nc.glass_value`, `nc.frames`), with its look settings as `ext.setting`s
+- **CRT screen**: the glass (`nc.glass`, `nc.glass_value`, `u_previous` for burn-in, `needle.animate`), with its
+  look settings as `ext.setting`s; mouse positions under a curved glass can be corrected by replacing `mouse`
 - **code editor things** (line numbers, current line, brackets, indent): `page.margin` + `page.draw_margin`,
   `page.draw_line`, before `doc.insert`
 - **shortcut-keys manager**: `needle.commands.keys` and `needle.key`, saved in its own file
@@ -326,4 +364,8 @@ How the extensions planned for Needle fit in (none of these is built yet):
   commands that open rooms through `nc.run`
 - **live view on the right** (HTML and other languages): a panel view + a program that runs/renders the page's
   file on `doc.save`, drawn with `nc.picture`
-- **languages manager**: `font:fallback` for scripts, `page.draw_line` for writing direction, settings per language
+- **languages manager**: `font:fallback` gives other scripts their letters, `composing` shows input-method
+  typing, settings per language. Joining letters (Hindi conjuncts, Arabic) and right-to-left need a shaping
+  library that Needle doesn't have yet: today such text shows its letters one by one
+- **tiny screens, a Raspberry Pi**: `NEEDLE_SIZE`, `nc.window_size`, a smaller `look.font_size`, a compact
+  `layout`; for a display that isn't a screen to Linux (an I2C OLED), `nc.pixels` sent on by a program

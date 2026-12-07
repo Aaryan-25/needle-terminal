@@ -19,21 +19,47 @@ int EXIT_CODE;
 const char *DATA_DIR = "./";
 
 static uint32_t arg_color(lua_State *L, int i) { return color_parse(luaL_optstring(L, i, "#ffffff")); }
+/* a position or size: a whole number, kept within ±10 million so sums of them never overflow */
+static int I(lua_State *L, int i) {
+    double v = luaL_checknumber(L, i);
+    return v > 1e7 ? 10000000 : v < -1e7 ? -10000000 : v == v ? (int) v : 0;   /* (v == v: not NaN) */
+}
+static int OPT_I(lua_State *L, int i, int def) { return lua_isnoneornil(L, i) ? def : I(L, i); }
 
 /* ------------------------------------------------------------------ drawing */
 /* nc.rect(x, y, w, h, "#rrggbb[aa]") */
 static int l_rect(lua_State *L) {
-    canvas_rect(luaL_checkinteger(L, 1), luaL_checkinteger(L, 2), luaL_checkinteger(L, 3), luaL_checkinteger(L, 4), arg_color(L, 5));
+    canvas_rect(I(L, 1), I(L, 2), I(L, 3), I(L, 4), arg_color(L, 5));
     return 0;
 }
 /* nc.clip(x, y, w, h) — or nc.clip() for no clip */
 static int l_clip(lua_State *L) {
     if (lua_isnoneornil(L, 1)) canvas_clip(0, 0, -1, -1);
-    else canvas_clip(luaL_checkinteger(L, 1), luaL_checkinteger(L, 2), luaL_checkinteger(L, 3), luaL_checkinteger(L, 4));
+    else {                                                    /* a negative size is an empty clip, never "no clip" */
+        int w = I(L, 3), h = I(L, 4);
+        canvas_clip(I(L, 1), I(L, 2), w < 0 ? 0 : w, h < 0 ? 0 : h);
+    }
     return 0;
 }
 /* nc.size() → width, height of the canvas, in pixels */
 static int l_size(lua_State *L) { lua_pushinteger(L, CV.w); lua_pushinteger(L, CV.h); return 2; }
+/* nc.pixels([x, y, w, h]) → w, h, bytes: what's drawn so far (R G B A per pixel, row by row). For extensions that
+ * send the screen somewhere else (a tiny OLED, a recording, a phone) or look at what was drawn. */
+static int l_pixels(lua_State *L) {
+    int x = OPT_I(L, 1, 0), y = OPT_I(L, 2, 0), w = OPT_I(L, 3, CV.w), h = OPT_I(L, 4, CV.h);
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > CV.w) w = CV.w - x;
+    if (y + h > CV.h) h = CV.h - y;
+    if (w <= 0 || h <= 0) { lua_pushinteger(L, 0); lua_pushinteger(L, 0); lua_pushstring(L, ""); return 3; }
+    luaL_Buffer b;
+    luaL_buffinit(L, &b);
+    for (int j = 0; j < h; j++) luaL_addlstring(&b, (const char *) &CV.px[(y + j) * CV.w + x], (size_t) w * 4);
+    luaL_pushresult(&b);                                         /* (the buffer uses the stack: finish it first) */
+    lua_pushinteger(L, w); lua_pushinteger(L, h);
+    lua_rotate(L, -3, 2);                                        /* → w, h, bytes */
+    return 3;
+}
 /* nc.save_picture(path): the canvas as a PPM file */
 static int l_save_picture(lua_State *L) { lua_pushboolean(L, canvas_save_ppm(luaL_checkstring(L, 1))); return 1; }
 
@@ -41,22 +67,25 @@ static int l_save_picture(lua_State *L) { lua_pushboolean(L, canvas_save_ppm(lua
 static Font **check_font(lua_State *L) { return luaL_checkudata(L, 1, "needle.font"); }
 static int l_font(lua_State *L) {
     Font *f = font_load(luaL_checkstring(L, 1), (float) luaL_checknumber(L, 2));
-    if (!f) { lua_pushnil(L); lua_pushfstring(L, "not a font I can read: %s", lua_tostring(L, 1)); return 2; }
+    if (!f) { lua_pushnil(L); lua_pushfstring(L, "not a font I can read, or a size that isn't 1 to 1000: %s", lua_tostring(L, 1)); return 2; }
     *(Font **) lua_newuserdatauv(L, sizeof(Font *), 1) = f;
     luaL_setmetatable(L, "needle.font");
     return 1;
 }
 /* font:text(words, x, y, colour) → x after the words */
 static int l_font_text(lua_State *L) {
-    lua_pushinteger(L, font_text(*check_font(L), luaL_checkstring(L, 2), luaL_checkinteger(L, 3), luaL_checkinteger(L, 4), arg_color(L, 5)));
+    lua_pushinteger(L, font_text(*check_font(L), luaL_checkstring(L, 2), I(L, 3), I(L, 4), arg_color(L, 5)));
     return 1;
 }
 static int l_font_width(lua_State *L) { lua_pushinteger(L, font_width(*check_font(L), luaL_checkstring(L, 2))); return 1; }
 static int l_font_height(lua_State *L) { lua_pushinteger(L, font_height(*check_font(L))); return 1; }
 /* font:fallback(other_font): letters this font doesn't have are drawn with the other (Hindi, emoji …) */
 static int l_font_fallback(lua_State *L) {
+    Font *self = *check_font(L);
     Font *other = lua_isnoneornil(L, 2) ? NULL : *(Font **) luaL_checkudata(L, 2, "needle.font");
-    font_fallback(*check_font(L), other);
+    for (Font *f = other; f; f = font_fallback_of(f))          /* a circle (a → b → a) would ask forever */
+        if (f == self) return luaL_error(L, "font:fallback: that would make a circle of fonts");
+    font_fallback(self, other);
     lua_pushvalue(L, 2); lua_setiuservalue(L, 1, 1);           /* keep the other font alive as long as this one */
     return 0;
 }
@@ -74,11 +103,24 @@ static int l_picture(lua_State *L) {
     luaL_setmetatable(L, "needle.picture");
     return 1;
 }
+/* nc.picture_from_pixels(w, h, bytes) → picture: bytes are R G B A for each pixel, row by row (as nc.pixels gives) */
+static int l_picture_from_pixels(lua_State *L) {
+    lua_Integer w = luaL_checkinteger(L, 1), h = luaL_checkinteger(L, 2);
+    size_t len; const char *bytes = luaL_checklstring(L, 3, &len);
+    if (w < 1 || h < 1 || w > 16384 || h > 16384 || len != (size_t) (w * h * 4))
+        return luaL_error(L, "nc.picture_from_pixels: need 1..16384 × 1..16384 and exactly w × h × 4 bytes");
+    Picture *p = lua_newuserdatauv(L, sizeof *p, 0);
+    p->w = (int) w; p->h = (int) h; p->px = malloc(len);
+    memcpy(p->px, bytes, len);
+    luaL_setmetatable(L, "needle.picture");
+    return 1;
+}
 static int l_picture_size(lua_State *L) { Picture *p = check_picture(L); lua_pushinteger(L, p->w); lua_pushinteger(L, p->h); return 2; }
 /* picture:draw(x, y [, w, h]) */
 static int l_picture_draw(lua_State *L) {
     Picture *p = check_picture(L);
-    canvas_picture(p->px, p->w, p->h, luaL_checkinteger(L, 2), luaL_checkinteger(L, 3), luaL_optinteger(L, 4, p->w), luaL_optinteger(L, 5, p->h));
+    if (!p->px) return 0;
+    canvas_picture(p->px, p->w, p->h, I(L, 2), I(L, 3), OPT_I(L, 4, p->w), OPT_I(L, 5, p->h));
     return 0;
 }
 static int l_picture_gc(lua_State *L) { Picture *p = check_picture(L); stbi_image_free(p->px); p->px = NULL; return 0; }
@@ -90,6 +132,14 @@ static int l_frames(lua_State *L) { WANT_FRAMES = lua_toboolean(L, 1); return 0;
 /* nc.quit([exit_code]) */
 static int l_quit(lua_State *L) { WANT_QUIT = true; EXIT_CODE = (int) luaL_optinteger(L, 1, 0); return 0; }
 static int l_title(lua_State *L) { if (WIN) SDL_SetWindowTitle(WIN, luaL_checkstring(L, 1)); return 0; }
+/* nc.window_size() → w, h (in window points);  nc.window_size(w, h) asks for that size */
+static int l_window_size(lua_State *L) {
+    if (!WIN) return 0;
+    if (lua_gettop(L) >= 2) { SDL_SetWindowSize(WIN, I(L, 1) < 1 ? 1 : I(L, 1), I(L, 2) < 1 ? 1 : I(L, 2)); WANT_DRAW = true; return 0; }
+    int w, h; SDL_GetWindowSize(WIN, &w, &h);
+    lua_pushinteger(L, w); lua_pushinteger(L, h);
+    return 2;
+}
 static int l_fullscreen(lua_State *L) { if (WIN) SDL_SetWindowFullscreen(WIN, lua_toboolean(L, 1)); return 0; }
 /* nc.pointer("text" | "arrow" | "hand" | "wait" | "move" | "resize-ew" | "resize-ns") */
 static int l_pointer(lua_State *L) {
@@ -114,7 +164,11 @@ static int l_held(lua_State *L) {
 }
 static int l_time(lua_State *L) { lua_pushnumber(L, now_seconds()); return 1; }
 /* nc.sleep(seconds): wait (only tests should need this: it freezes Needle meanwhile) */
-static int l_sleep(lua_State *L) { SDL_Delay((Uint32) (luaL_checknumber(L, 1) * 1000)); return 0; }
+static int l_sleep(lua_State *L) {
+    double t = luaL_checknumber(L, 1);
+    if (t > 0) SDL_Delay((Uint32) (t > 10 ? 10000 : t * 1000));       /* at most 10 s; nothing for ≤ 0 */
+    return 0;
+}
 /* nc.clipboard() → its text;  nc.clipboard(text) puts text there */
 static int l_clipboard(lua_State *L) {
     if (lua_gettop(L) >= 1) { SDL_SetClipboardText(luaL_checkstring(L, 1)); return 0; }
@@ -132,7 +186,18 @@ static int l_glass(lua_State *L) {
     if (!why) { lua_pushboolean(L, 1); return 1; }
     lua_pushboolean(L, 0); lua_pushstring(L, why); return 2;
 }
-static int l_glass_value(lua_State *L) { glass_value(luaL_checkstring(L, 1), (float) luaL_checknumber(L, 2)); WANT_DRAW = true; return 0; }
+/* nc.glass_value(name, a [, b, c, d]): one to four numbers → uniform float / vec2 / vec3 / vec4 NAME */
+static int l_glass_value(lua_State *L) {
+    const char *name = luaL_checkstring(L, 1);
+    float v[4] = { 0, 0, 0, 0 };
+    int n = lua_gettop(L) - 1;
+    if (n < 1 || n > 4) return luaL_error(L, "nc.glass_value(name, a [, b, c, d]): one to four numbers");
+    for (int i = 0; i < n; i++) v[i] = (float) luaL_checknumber(L, i + 2);
+    const char *why = glass_value(name, v, n);
+    if (why) return luaL_error(L, "nc.glass_value: %s", why);
+    WANT_DRAW = true;
+    return 0;
+}
 static int l_gpu(lua_State *L) { lua_pushboolean(L, glass_gpu()); return 1; }
 
 /* ------------------------------------------------------------------ folders and files (reading/writing files: Lua's io) */
@@ -163,29 +228,41 @@ static int l_list(lua_State *L) {
     free(names);
     return 1;
 }
-/* nc.info(path) → {size=, modified=, folder=} or nil */
+/* nc.info(path) → {size=, modified=, folder=, file=, mode=} or nil */
 static int l_info(lua_State *L) {
     struct stat st;
     if (stat(luaL_checkstring(L, 1), &st)) { lua_pushnil(L); lua_pushstring(L, strerror(errno)); return 2; }
-    lua_createtable(L, 0, 3);
+    lua_createtable(L, 0, 4);
+    lua_pushinteger(L, st.st_mode & 07777); lua_setfield(L, -2, "mode");
     lua_pushinteger(L, st.st_size); lua_setfield(L, -2, "size");
     lua_pushinteger(L, st.st_mtime); lua_setfield(L, -2, "modified");
     lua_pushboolean(L, S_ISDIR(st.st_mode)); lua_setfield(L, -2, "folder");
+    lua_pushboolean(L, S_ISREG(st.st_mode)); lua_setfield(L, -2, "file");     /* false for devices, pipes … */
     return 1;
 }
+/* nc.real_path(path) → the path with every link and .. resolved (nil when it doesn't exist) */
+static int l_real_path(lua_State *L) {
+    char *r = realpath(luaL_checkstring(L, 1), NULL);
+    if (!r) { lua_pushnil(L); lua_pushstring(L, strerror(errno)); return 2; }
+    lua_pushstring(L, r); free(r);
+    return 1;
+}
+/* nc.set_mode(path, mode): its permissions (as nc.info gives them) */
+static int l_set_mode(lua_State *L) { lua_pushboolean(L, chmod(luaL_checkstring(L, 1), (mode_t) luaL_checkinteger(L, 2)) == 0); return 1; }
 /* nc.make_folder(path): makes it and any folders above it that are missing */
 static int l_make_folder(lua_State *L) {
     char p[4096];
     snprintf(p, sizeof p, "%s", luaL_checkstring(L, 1));
     for (char *s = p + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(p, 0755); *s = '/'; }
-    lua_pushboolean(L, mkdir(p, 0755) == 0 || errno == EEXIST);
+    struct stat st;
+    lua_pushboolean(L, mkdir(p, 0755) == 0 || (stat(p, &st) == 0 && S_ISDIR(st.st_mode)));
     return 1;
 }
 
 /* ------------------------------------------------------------------ programs (see programs.c) */
 static Program **check_program(lua_State *L) {
     Program **p = luaL_checkudata(L, 1, "needle.program");
-    if (!*p) luaL_error(L, "this program was already freed");
+    if (!*p) luaL_error(L, "this program was already closed");
     return p;
 }
 /* nc.run({"python3", "x.py"}, {folder = "...", env = {"KEY=VALUE"}}) → program, or nil + why */
@@ -193,49 +270,64 @@ static int l_run(lua_State *L) {
     luaL_checktype(L, 1, LUA_TTABLE);
     int n = (int) luaL_len(L, 1);
     if (n < 1) return luaL_error(L, "nc.run needs at least the program's name");
+    int base = lua_gettop(L);                                        /* the strings stay on the stack until started */
+    luaL_checkstack(L, n + 8, "nc.run: too many arguments");
     const char **argv = calloc(n + 1, sizeof *argv);
-    for (int i = 1; i <= n; i++) { lua_rawgeti(L, 1, i); argv[i - 1] = lua_tostring(L, -1); lua_pop(L, 1); }
+    for (int i = 1; i <= n; i++) {
+        lua_rawgeti(L, 1, i);
+        if (!lua_isstring(L, -1)) { free(argv); return luaL_error(L, "nc.run: argument %d isn't words or a number", i); }
+        argv[i - 1] = lua_tostring(L, -1);
+    }
     const char *cwd = NULL; const char **env = NULL;
     if (lua_istable(L, 2)) {
-        lua_getfield(L, 2, "folder"); cwd = lua_tostring(L, -1); lua_pop(L, 1);
+        lua_getfield(L, 2, "folder");
+        if (!lua_isnil(L, -1) && !lua_isstring(L, -1)) { free(argv); return luaL_error(L, "nc.run: folder must be a path"); }
+        cwd = lua_tostring(L, -1);
         lua_getfield(L, 2, "env");
         if (lua_istable(L, -1)) {
-            int m = (int) luaL_len(L, -1);
+            int envt = lua_gettop(L), m = (int) luaL_len(L, envt);
+            luaL_checkstack(L, m + 8, "nc.run: too many env entries");
             env = calloc(m + 1, sizeof *env);
-            for (int i = 1; i <= m; i++) { lua_rawgeti(L, -1, i); env[i - 1] = strdup(lua_tostring(L, -1)); lua_pop(L, 1); }
+            for (int i = 1; i <= m; i++) {
+                lua_rawgeti(L, envt, i);
+                if (!lua_isstring(L, -1) || !strchr(lua_tostring(L, -1), '=')) {
+                    free(argv); free(env); return luaL_error(L, "nc.run: env entry %d must be \"KEY=VALUE\"", i);
+                }
+                env[i - 1] = lua_tostring(L, -1);
+            }
         }
-        lua_pop(L, 1);
     }
     char err[256] = "";
-    Program *p = program_start(argv, cwd, env, err, sizeof err);    /* (the strings stay alive: they're in Lua's tables) */
-    free(argv);
-    for (int i = 0; env && env[i]; i++) free((char *) env[i]);     /* the child has its own copies now */
-    free(env);
+    Program *p = program_start(argv, cwd, env, err, sizeof err);
+    free(argv); free(env);
+    lua_settop(L, base);
     if (!p) { lua_pushnil(L); lua_pushstring(L, err); return 2; }
     *(Program **) lua_newuserdatauv(L, sizeof(Program *), 0) = p;
     luaL_setmetatable(L, "needle.program");
     return 1;
 }
-/* program:write(text) → true, or false when it stopped listening */
+/* program:write(text) → how many bytes it took right now (maybe fewer than all: send the rest later),
+ * or nil when it stopped listening. Never waits. */
 static int l_program_write(lua_State *L) {
     size_t len; const char *s = luaL_checklstring(L, 2, &len);
     Program *p = *check_program(L);
     size_t done = 0;
     while (done < len) {
-        int n = program_write(p, s + done, (int) (len - done));
-        if (n < 0) { lua_pushboolean(L, 0); return 1; }
-        if (n == 0) SDL_Delay(1);                                    /* its pipe is full: give it a moment */
+        int n = program_write(p, s + done, (int) (len - done > 65536 ? 65536 : len - done));
+        if (n < 0) { lua_pushnil(L); return 1; }
+        if (n == 0) break;                                           /* its pipe is full: the rest waits */
         done += n;
     }
-    lua_pushboolean(L, 1);
+    lua_pushinteger(L, (lua_Integer) done);
     return 1;
 }
+/* at most 64 KB per read: a program that floods can't stall a frame */
 static int read_stream(lua_State *L, bool err) {
     Program *p = *check_program(L);
     luaL_Buffer b; luaL_buffinit(L, &b);
     char buf[4096]; int n, got = 0; bool closed = false;
-    while ((n = program_read(p, err, buf, sizeof buf)) > 0) { luaL_addlstring(&b, buf, n); got += n; }
-    if (n < 0) closed = true;
+    while (got < 65536 && (n = program_read(p, err, buf, sizeof buf)) > 0) { luaL_addlstring(&b, buf, n); got += n; }
+    if (got < 65536 && n < 0) closed = true;
     if (closed && !got) { lua_pushnil(L); return 1; }               /* nil: it won't say anything more */
     luaL_pushresult(&b);
     return 1;
@@ -251,13 +343,15 @@ static int l_program_alive(lua_State *L) {
     lua_pushinteger(L, code);
     return 2;
 }
-static int l_program_close_input(lua_State *L) { program_close_input(*check_program(L)); return 0; }
-static int l_program_kill(lua_State *L) { program_kill(*check_program(L)); return 0; }
-static int l_program_gc(lua_State *L) {
+/* program:close(): stop it now (politely, then not) and let it go; nothing waits for it afterwards */
+static int l_program_close(lua_State *L) {
     Program **p = luaL_checkudata(L, 1, "needle.program");
     program_free(*p); *p = NULL;
     return 0;
 }
+static int l_program_close_input(lua_State *L) { program_close_input(*check_program(L)); return 0; }
+static int l_program_kill(lua_State *L) { program_kill(*check_program(L)); return 0; }
+static int l_program_gc(lua_State *L) { return l_program_close(L); }
 
 /* ------------------------------------------------------------------ opening the door */
 static void kind(lua_State *L, const char *name, const luaL_Reg *methods, lua_CFunction gc) {
@@ -271,14 +365,15 @@ void door_open(lua_State *L) {
     kind(L, "needle.font", (luaL_Reg[]){ {"text", l_font_text}, {"width", l_font_width}, {"height", l_font_height}, {"fallback", l_font_fallback}, {NULL, NULL} }, l_font_gc);
     kind(L, "needle.picture", (luaL_Reg[]){ {"size", l_picture_size}, {"draw", l_picture_draw}, {NULL, NULL} }, l_picture_gc);
     kind(L, "needle.program", (luaL_Reg[]){ {"write", l_program_write}, {"read", l_program_read}, {"read_errors", l_program_read_errors},
-        {"alive", l_program_alive}, {"close_input", l_program_close_input}, {"kill", l_program_kill}, {NULL, NULL} }, l_program_gc);
+        {"alive", l_program_alive}, {"close_input", l_program_close_input}, {"kill", l_program_kill}, {"close", l_program_close},
+        {NULL, NULL} }, l_program_gc);
     luaL_newlib(L, ((luaL_Reg[]){
         {"rect", l_rect}, {"clip", l_clip}, {"size", l_size}, {"save_picture", l_save_picture},
-        {"font", l_font}, {"picture", l_picture},
-        {"redraw", l_redraw}, {"frames", l_frames}, {"quit", l_quit}, {"title", l_title}, {"fullscreen", l_fullscreen},
+        {"font", l_font}, {"picture", l_picture}, {"picture_from_pixels", l_picture_from_pixels}, {"pixels", l_pixels},
+        {"redraw", l_redraw}, {"frames", l_frames}, {"quit", l_quit}, {"title", l_title}, {"fullscreen", l_fullscreen}, {"window_size", l_window_size},
         {"pointer", l_pointer}, {"time", l_time}, {"held", l_held}, {"sleep", l_sleep}, {"clipboard", l_clipboard},
         {"glass", l_glass}, {"glass_value", l_glass_value}, {"gpu", l_gpu},
-        {"list", l_list}, {"info", l_info}, {"make_folder", l_make_folder},
+        {"list", l_list}, {"info", l_info}, {"make_folder", l_make_folder}, {"real_path", l_real_path}, {"set_mode", l_set_mode},
         {"run", l_run},
         {NULL, NULL} }));
     lua_pushstring(L, DATA_DIR); lua_setfield(L, -2, "data_dir");

@@ -45,12 +45,16 @@ function DocView:spot(px, py)
   local doc = self.doc
   local l = math.max(1, math.min(#doc.lines, self.top + math.floor((py - self.y - 6) / self:line_h())))
   local s, want = doc.lines[l], px - self.text_x + self.left
-  local c = 1
+  local font, tw = needle.look.font, needle.look.tab_width
+  local c, x, col = 1, 0, 0                            -- walk the line once, adding each letter's width
   while c <= #s do
     local nxt = Doc.right_of(s, c)
-    local mid = (self:x_of(l, c) + self:x_of(l, nxt)) / 2
-    if want < mid then break end
-    c = nxt
+    local ch = s:sub(c, nxt - 1)
+    local w
+    if ch == "\t" then local n = tw - col % tw; w = font:width(string.rep(" ", n)); col = col + n
+    else w = font:width(ch); col = col + 1 end
+    if want < x + w / 2 then break end
+    x, c = x + w, nxt
   end
   return l, c
 end
@@ -109,12 +113,12 @@ function DocView:mouse(kind, x, y, button, clicks)
   if button and button ~= 1 then return end
   if kind == "down" then
     local l, c = self:spot(x, y)
-    if clicks == 2 then                                -- double click: the word
-      self.doc:set_cursor(l, c)
-      local wl, wc = self.doc:where("word-left")
+    if clicks == 2 then                                -- double click: the word around that spot
       local s = self.doc.lines[l]
+      local a = c
+      while a > 1 and s:sub(a - 1, a - 1):match("[%w_\128-\255]") do a = a - 1 end
       local _, e = s:find("^[%w_\128-\255]*", c)
-      self.doc:set_cursor(wl, wc); self.doc:set_cursor(l, (e or c - 1) + 1, true)
+      self.doc:set_cursor(l, a); self.doc:set_cursor(l, (e or c - 1) + 1, true)
     elseif clicks >= 3 then                            -- triple: the line
       self.doc:set_cursor(l, 1); self.doc:set_cursor(l, #self.doc.lines[l] + 1, true)
     else
@@ -131,9 +135,13 @@ function DocView:mouse(kind, x, y, button, clicks)
   nc.redraw()
 end
 
+-- touchpads send small steps (0.1, 0.25 …): they're added up, so scrolling up and down feel the same
 function DocView:wheel(dx, dy)
-  self.top = math.max(1, math.min(#self.doc.lines, self.top - math.floor(dy * 3)))
-  self.left = math.max(0, self.left - math.floor(dx * 30))
+  self.wheel_y = (self.wheel_y or 0) + dy * 3
+  local lines = self.wheel_y >= 0 and math.floor(self.wheel_y) or math.ceil(self.wheel_y)
+  self.wheel_y = self.wheel_y - lines
+  self.top = math.max(1, math.min(#self.doc.lines, self.top - lines))
+  self.left = math.max(0, self.left - math.floor(dx * 30 + 0.5))
   nc.redraw()
 end
 

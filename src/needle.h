@@ -45,13 +45,14 @@ int font_text(Font *f, const char *s, int x, int y, uint32_t color);   /* return
 int font_width(Font *f, const char *s);
 int font_height(Font *f);
 void font_fallback(Font *f, Font *other);        /* letters f lacks are drawn by other (NULL: none) */
+Font *font_fallback_of(Font *f);
 
 /* ---------------------------------------------------------------- the glass (glass.c) */
 SDL_Window *glass_open(const char *title, int w, int h, bool want_gpu);   /* NULL: no window could be made */
 bool glass_gpu(void);                             /* true when the GPU draws (shaders possible) */
 void glass_show(void);                            /* put the canvas on the screen */
 const char *glass_shader(const char *fragment);   /* NULL = it worked, else the error; "" = back to plain glass */
-void glass_value(const char *name, float v);      /* a number the shader can read: uniform float NAME */
+const char *glass_value(const char *name, const float *v, int n);   /* 1-4 numbers → uniform float/vec2/3/4 NAME; NULL = ok */
 void glass_end(void);
 
 /* ---------------------------------------------------------------- programs (programs.c) */

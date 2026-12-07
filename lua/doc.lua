@@ -10,7 +10,8 @@
 --   "doc.remove"  (doc, l1, c1, l2, c2)    removes a piece
 --   "doc.open"    (path) → doc             reads a file
 --   "doc.save"    (doc, path) → true | nil, why
---   "doc.changed" (doc)                    signal: after any change (colouring extensions listen here)
+--   "doc.changed" (doc, change)            signal: after any change, undo and redo too (change says what:
+--                                          {kind = "insert"/"remove", l, c, to_l, to_c, text, undo, redo})
 --   "doc.moved"   (doc)                    signal: the cursor moved
 
 local touch = require "touch"
@@ -103,37 +104,47 @@ end
 
 -- ------------------------------------------------------------------ undo
 -- Each change is a step; steps made quickly one after another (typing a word) form one group, undone together.
-local function remember(doc, step)
+-- doc.change is the id of the newest step that's in the text (0: none), so undoing back to where it was
+-- saved makes it "not modified" again.
+local next_id = 0
+local function remember(doc, step, join)
   local now = nc.time()
   local last = doc.undo_list[#doc.undo_list]
-  step.group = (last and now - last.time < 0.8 and last.kind == step.kind and not doc.break_group) and last.group or now
+  local same = last and (join or (now - last.time < 0.8 and last.kind == step.kind and not doc.break_group))
+  step.group = same and last.group or now
   step.time = now
+  next_id = next_id + 1
+  step.id = next_id
   doc.break_group = false
   doc.undo_list[#doc.undo_list + 1] = step
   doc.redo_list = {}
-  doc.change = doc.change + 1
+  doc.change = step.id
 end
 
 local function replay(doc, from, to, redoing)
   local last = from[#from]
   if not last then return false end
   local group = last.group
+  local changes = {}
   while from[#from] and from[#from].group == group do
     local s = table.remove(from)
     if s.kind == "insert" then
       doc:raw_remove(s.l, s.c, s.l2, s.c2)
-      to[#to + 1] = { kind = "remove", l = s.l, c = s.c, text = s.text, group = s.group, time = s.time, cursor = s.cursor }
+      to[#to + 1] = { kind = "remove", l = s.l, c = s.c, text = s.text, group = s.group, time = s.time, cursor = s.cursor, id = s.id }
       if redoing then doc.l, doc.c = s.l, s.c end
+      changes[#changes + 1] = { kind = "remove", l = s.l, c = s.c, to_l = s.l2, to_c = s.c2, text = s.text, undo = not redoing, redo = redoing }
     else
       local l2, c2 = doc:raw_insert(s.l, s.c, s.text)
-      to[#to + 1] = { kind = "insert", l = s.l, c = s.c, l2 = l2, c2 = c2, text = s.text, group = s.group, time = s.time, cursor = s.cursor }
+      to[#to + 1] = { kind = "insert", l = s.l, c = s.c, l2 = l2, c2 = c2, text = s.text, group = s.group, time = s.time, cursor = s.cursor, id = s.id }
       if redoing then doc.l, doc.c = l2, c2 end
+      changes[#changes + 1] = { kind = "insert", l = s.l, c = s.c, to_l = l2, to_c = c2, text = s.text, undo = not redoing, redo = redoing }
     end
     if not redoing then doc.l, doc.c = doc:clamp(s.cursor[1], s.cursor[2]) end   -- undo: back where it was before
   end
-  doc.al = nil
-  doc.change = doc.change + 1
-  touch.emit("doc.changed", doc)
+  doc.al, doc.want, doc.break_group = nil, nil, true      -- what's typed next is a new step, not part of an old one
+  local top = doc.undo_list[#doc.undo_list]
+  doc.change = top and top.id or 0
+  for _, ch in ipairs(changes) do touch.emit("doc.changed", doc, ch) end
   return true
 end
 function Doc:undo() return replay(self, self.undo_list, self.redo_list) end
@@ -146,9 +157,9 @@ touch.action("doc.insert", "Types text at the cursor, replacing what's selected.
   local cursor = { doc.l, doc.c }
   local l, c = doc.l, doc.c
   local el, ec = doc:raw_insert(l, c, text)
-  remember(doc, { kind = "insert", l = l, c = c, l2 = el, c2 = ec, text = text, cursor = cursor })
+  remember(doc, { kind = "insert", l = l, c = c, l2 = el, c2 = ec, text = text, cursor = cursor }, l1 ~= nil)   -- (one undo with the removal)
   doc.l, doc.c, doc.al, doc.want = el, ec, nil, nil
-  touch.emit("doc.changed", doc)
+  touch.emit("doc.changed", doc, { kind = "insert", l = l, c = c, to_l = el, to_c = ec, text = text })
 end, { args = "doc, text" })
 
 touch.action("doc.remove", "Removes the words from (l1, c1) up to (l2, c2).", function(doc, l1, c1, l2, c2)
@@ -157,7 +168,7 @@ touch.action("doc.remove", "Removes the words from (l1, c1) up to (l2, c2).", fu
   local gone = doc:raw_remove(l1, c1, l2, c2)
   remember(doc, { kind = "remove", l = l1, c = c1, text = gone, cursor = cursor })
   doc.l, doc.c, doc.al, doc.want = l1, c1, nil, nil
-  touch.emit("doc.changed", doc)
+  touch.emit("doc.changed", doc, { kind = "remove", l = l1, c = c1, to_l = l2, to_c = c2, text = gone })
   return gone
 end, { args = "doc, l1, c1, l2, c2", answer = "the words removed" })
 
@@ -210,13 +221,15 @@ function Doc:where(how, n)
 end
 
 function Doc:move(how, select, n)
-  local keep_want = how == "up" or how == "down" or how == "page-up" or how == "page-down"
+  local vertical = how == "up" or how == "down" or how == "page-up" or how == "page-down"
   local l, c = self:where(how, n)
+  local want = self.want
   self:set_cursor(l, c, select)
-  if keep_want == false then self.want = nil end
+  if vertical then self.want = want end                -- going up and down keeps its column
 end
 
 function Doc:set_cursor(l, c, select)
+  self.want = nil
   if select then self.al, self.ac = self.al or self.l, self.ac or self.c else self.al = nil end
   self.l, self.c = self:clamp(l, c)
   self.break_group = true
@@ -228,11 +241,18 @@ function Doc:select_all() self.al, self.ac = 1, 1; self.l, self.c = #self.lines,
 -- ------------------------------------------------------------------ files
 touch.action("doc.open", "Reads a file into a new document.", function(path)
   local d = Doc.new(path)
-  local f = io.open(path, "rb")
-  if not f then return d end                           -- a file that doesn't exist yet: an empty page with that name
+  local info = nc.info(path)
+  if not info then return d end                        -- a file that doesn't exist yet: an empty page with that name
+  if info.folder then return nil, path .. " is a folder" end
+  local f, why = io.open(path, "rb")
+  if not f then return nil, why end                    -- there but unreadable: never pretend it's empty
   local all = f:read("a")
   f:close()
-  d.crlf = all:find("\r\n") ~= nil
+  if not all then return nil, "couldn't read " .. path end
+  d.mode = info.mode
+  -- CRLF only when every line ends that way; mixed endings keep their \r inside the lines, untouched
+  local crlf, lf = select(2, all:gsub("\r\n", "")), select(2, all:gsub("\n", ""))
+  d.crlf = crlf > 0 and crlf == lf
   if d.crlf then all = all:gsub("\r\n", "\n") end
   d.lines = {}
   for line in (all .. "\n"):gmatch("(.-)\n") do d.lines[#d.lines + 1] = line end
@@ -240,7 +260,7 @@ touch.action("doc.open", "Reads a file into a new document.", function(path)
   if #d.lines == 0 then d.lines = { "" } end
   d.ends_with_newline = all:sub(-1) == "\n"
   return d
-end, { args = "path", answer = "the document" })
+end, { args = "path", answer = "the document, or nil + why" })
 
 touch.action("doc.save", "Writes a document to its file.", function(doc, path)
   path = path or doc.path
@@ -248,10 +268,28 @@ touch.action("doc.save", "Writes a document to its file.", function(doc, path)
   local text = doc:text()
   if doc.ends_with_newline ~= false then text = text .. "\n" end
   if doc.crlf then text = text:gsub("\n", "\r\n") end
-  local f, why = io.open(path, "wb")
+  -- written next to it first, then put in its place: a full disk or a crash never leaves half a file
+  local real = nc.real_path(path) or path              -- (a link: the file it points to is the one changed)
+  local info = nc.info(real)
+  if info and info.folder then return nil, path .. " is a folder" end
+  if info and not info.file then                       -- a device or pipe: written straight into, never replaced
+    local f, why = io.open(real, "wb")
+    if not f then return nil, why end
+    local ok, werr = f:write(text)
+    local closed, cerr = f:close()
+    if not ok or not closed then return nil, werr or cerr or "couldn't write" end
+    doc.path, doc.saved_change = path, doc.change
+    return true
+  end
+  local tmp = real .. ".needle-saving"
+  local f, why = io.open(tmp, "wb")
   if not f then return nil, why end
-  f:write(text)
-  f:close()
+  local ok, werr = f:write(text)
+  local closed, cerr = f:close()
+  if not ok or not closed then os.remove(tmp); return nil, werr or cerr or "couldn't write" end
+  if info then nc.set_mode(tmp, info.mode) elseif doc.mode then nc.set_mode(tmp, doc.mode) end   -- keep its permissions
+  local moved, merr = os.rename(tmp, real)
+  if not moved then os.remove(tmp); return nil, merr end
   doc.path = path
   doc.saved_change = doc.change
   return true
@@ -260,7 +298,8 @@ end, { args = "doc, path (nil: its own)", answer = "true, or nil + why" })
 function Doc.open(path) return touch.call("doc.open", path) end
 function Doc:save(path) return touch.call("doc.save", self, path) end
 
-touch.signal("doc.changed", "A document changed (typing, removing, undo).", { args = "doc" })
+touch.signal("doc.changed", "A document changed (typing, removing, undo, redo): once per change, saying what changed.",
+  { args = "doc, change {kind = insert/remove, l, c, to_l, to_c, text, undo, redo}" })
 touch.signal("doc.moved", "A document's cursor moved.", { args = "doc" })
 
 return Doc

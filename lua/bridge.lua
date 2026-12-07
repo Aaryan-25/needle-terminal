@@ -57,11 +57,57 @@ local function plain(v)
   return tostring(v)
 end
 
+-- Lines wait in the program's outbox and go when its pipe has room (tried now, and again every tick).
+-- A program that stops reading can't freeze Needle: past 4 MB waiting, it's stopped as stuck.
+local OUTBOX_MAX = 4 * 1024 * 1024
+local function flush(rec)
+  if not rec.program or rec.outbox == "" then return end
+  local n = rec.program:write(rec.outbox)
+  if n == nil then rec.outbox = "" return end           -- it stopped listening: the tick notices it ended
+  rec.outbox = rec.outbox:sub(n + 1)
+end
 function bridge.send(rec, ...)
   if not rec.program then return false end
   rec.sent = (rec.sent or 0) + 1
-  return rec.program:write(bridge.encode(...))
+  rec.outbox = (rec.outbox or "") .. bridge.encode(...)
+  if #rec.outbox > OUTBOX_MAX then
+    journal.add("error", rec.name, "isn't reading what Needle sends (over 4 MB waiting): stopped")
+    rec.status, rec.why, rec.error = "failed", "it stopped reading what Needle sends", "it stopped reading what Needle sends"
+    needle.extensions.clean(rec)
+    return false
+  end
+  flush(rec)
+  return true
 end
+
+-- A program with `power: normal` may not change Needle's own files or any extension's (else it could write
+-- itself Lua code and be reloaded with full power). While its call runs, saving or editing those is refused.
+-- This is a fence against mistakes and simple tricks, not a wall: only a cage (Mask) is a real wall.
+local function protected(path)
+  if not path then return false end
+  local dir = path:match("^(.*)/[^/]*$") or "."
+  local real = (nc.real_path(dir) or dir) .. "/"
+  for _, root in ipairs { nc.config_dir, nc.data_dir } do
+    local r = (nc.real_path(root) or root) .. "/"
+    if real:sub(1, #r) == r then return true end
+  end
+  return false
+end
+bridge.calling = nil                                     -- the program extension whose call is running now
+touch.before("doc.save", function(doc, path)
+  local rec = bridge.calling
+  if rec and rec.power ~= "full" and protected(path or doc.path) then
+    return needle.STOP, nil, "a program extension without power: full can't save into Needle's or an extension's folder"
+  end
+end)
+local function no_edit(doc)
+  local rec = bridge.calling
+  if rec and rec.power ~= "full" and protected(doc.path) then
+    error("a program extension without power: full can't change files in Needle's or an extension's folder", 0)
+  end
+end
+touch.before("doc.insert", no_edit)
+touch.before("doc.remove", no_edit)
 
 -- ------------------------------------------------------------------ the calls a program can make
 -- bridge.add(name, about, fn(rec, args…) → answers…, needs_full)
@@ -114,11 +160,17 @@ function handlers.call(rec, id, what, ...)
   if c.full and rec.power ~= "full" then
     return bridge.send(rec, "reply", id, "error", "\"" .. what .. "\" needs `power: full` in extension.txt")
   end
+  bridge.calling = rec
   local r = table.pack(pcall(c.fn, rec, ...))
+  bridge.calling = nil
   if r[1] then bridge.send(rec, "reply", id, "ok", table.unpack(r, 2, r.n))
   else bridge.send(rec, "reply", id, "error", tostring(r[2])) end
 end
-function handlers.bye(rec) bridge.stop(rec, "it said bye") end
+function handlers.bye(rec)
+  rec.status, rec.why = "stopped", "it said bye"
+  journal.add("bridge", rec.name, "stopped: it said bye")
+  needle.extensions.clean(rec)                         -- its commands and hooks go with it
+end
 
 local function handle(rec, line)
   rec.heard = (rec.heard or 0) + 1
@@ -136,7 +188,7 @@ function bridge.start(rec)
   local p, why = nc.run({ "sh", "-c", rec.run }, { folder = rec.dir,
     env = { "NEEDLE=1", "NEEDLE_EXTENSION=" .. rec.name, "NEEDLE_PROTOCOL=" .. bridge.PROTOCOL } })
   if not p then return false, "couldn't start `" .. rec.run .. "`: " .. tostring(why) end
-  rec.program, rec.inbox, rec.err_inbox, rec.sent, rec.heard = p, "", "", 0, 0
+  rec.program, rec.inbox, rec.err_inbox, rec.outbox, rec.sent, rec.heard = p, "", "", "", 0, 0
   bridge.running[rec] = true
   bridge.send(rec, "hello", bridge.PROTOCOL, rec.name)
   return true
@@ -144,44 +196,64 @@ end
 
 function bridge.stop(rec, why)
   if not rec.program then return end
-  bridge.send(rec, "bye")
-  rec.program:kill()
+  local p = rec.program
   rec.program = nil
   bridge.running[rec] = nil
+  p:write(bridge.encode("bye"))                          -- (if it's still listening)
+  p:close()                                              -- stops it, and collects it: no zombie
   if why then journal.add("bridge", rec.name, "stopped: " .. why) end
 end
 
--- every tick: read what each program said, and notice programs that ended
+-- remove the calls an extension added (it's turned off)
+function bridge.remove_owner(owner)
+  for name, c in pairs(bridge.calls) do if c.owner == owner then bridge.calls[name] = nil end end
+end
+
+-- lines in a buffer → handled; what's left (no line break yet) stays. At most `max` lines now.
+local function lines_of(rec, field, each, max, final)
+  local buf, n, from = rec[field], 0, 1
+  while n < max do
+    local e = buf:find("\n", from, true)
+    if not e then break end
+    local line = buf:sub(from, e - 1)
+    from = e + 1
+    if line ~= "" then each(line); n = n + 1 end
+  end
+  buf = buf:sub(from)
+  if final and buf ~= "" and n < max then each(buf); buf = "" end   -- its last words, even without a line break
+  rec[field] = buf
+end
+
+-- every tick: send what waits, read what each program said, and notice programs that ended.
+-- At most 500 lines per program per tick, so one that floods can't stall Needle (the rest come next tick).
 touch.on("tick", function()
-  for rec in pairs(bridge.running) do
+  local now = {}
+  for rec in pairs(bridge.running) do now[#now + 1] = rec end   -- (a copy: handlers may start or stop programs)
+  for _, rec in ipairs(now) do
     local p = rec.program
-    local alive, code = p:alive()                         -- asked first: what it said before ending is still read
-    local out = p:read()
-    if out then rec.inbox = rec.inbox .. out end
-    for line in rec.inbox:gmatch("([^\n]*)\n") do if line ~= "" and rec.program then handle(rec, line) end end
-    rec.inbox = rec.inbox:match("[^\n]*$")
-    local err = p:read_errors()
-    if err then
-      rec.err_inbox = rec.err_inbox .. err
-      for line in rec.err_inbox:gmatch("([^\n]*)\n") do
-        journal.add("says", rec.name, line); rec.last_said = line
-      end
-      rec.err_inbox = rec.err_inbox:match("[^\n]*$")
-    end
-    if not alive and rec.program then
-      bridge.running[rec] = nil
-      rec.program = nil
-      if code == 0 then
-        rec.status, rec.why = "stopped", "its program ended (exit code 0)"
-        journal.add("bridge", rec.name, rec.why)
+    if p then
+      flush(rec)
+      local alive, code = p:alive()                     -- asked first: what it said before ending is still read
+      local out = p:read()
+      if out then rec.inbox = rec.inbox .. out end
+      lines_of(rec, "inbox", function(line) if rec.program then handle(rec, line) end end, 500, not alive)
+      local err = p:read_errors()
+      if err then rec.err_inbox = rec.err_inbox .. err end
+      lines_of(rec, "err_inbox", function(line) journal.add("says", rec.name, line); rec.last_said = line end, 500, not alive)
+      if not alive and rec.program then
+        bridge.running[rec] = nil
+        rec.program = nil
+        if code == 0 then
+          rec.status, rec.why = "stopped", "its program ended (exit code 0)"
+          journal.add("bridge", rec.name, rec.why)
+        else
+          local text = "its program ended with exit code " .. code .. (rec.last_said and (": " .. rec.last_said) or "")
+          journal.add("error", rec.name, text)
+          rec.status, rec.why, rec.error = "failed", text, text
+        end
         needle.extensions.clean(rec)
-      else
-        local text = "its program ended with exit code " .. code .. (rec.last_said and (": " .. rec.last_said) or "")
-        journal.add("error", rec.name, text)
-        rec.status, rec.why, rec.error = "failed", text, text
-        needle.extensions.clean(rec)
+        nc.redraw()
       end
-      nc.redraw()
     end
   end
 end)

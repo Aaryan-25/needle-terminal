@@ -10,7 +10,9 @@
  *   uniform sampler2D u_screen;  the canvas          in vec2 v_uv;   where on the screen (0..1, top-left 0,0)
  *   uniform vec2 u_size;         the canvas in pixels  out vec4 color; what to show there
  *   uniform float u_time;        seconds since start
- * and every value set with nc.glass_value(NAME, n) is there as `uniform float NAME;` once you declare it.
+ *   uniform sampler2D u_previous;  what the glass showed last frame (for burn-in, trails, phosphor glow)
+ * and every value set with nc.glass_value(NAME, a [, b, c, d]) is there once you declare it:
+ * `uniform float NAME;` for one number, vec2 / vec3 / vec4 for two to four.
  */
 #include "needle.h"
 #include <GLES3/gl3.h>
@@ -21,12 +23,12 @@ static SDL_Window *win;
 static SDL_GLContext gl;              /* GPU way */
 static SDL_Renderer *ren;             /* PLAIN way */
 static SDL_Texture *tex_plain;
-static GLuint prog, prog_plain, tex, vbo, vao;
-static int tex_w, tex_h;
+static GLuint prog, prog_plain, tex, prev_tex, vbo, vao;
+static int tex_w, tex_h, prev_w, prev_h;
 static double started;
 
 #define MAX_VALUES 64
-static struct { char name[48]; float v; } values[MAX_VALUES];
+static struct { char name[48]; float v[4]; int n; } values[MAX_VALUES];
 static int nvalues;
 
 static const char *VERTEX =
@@ -37,7 +39,7 @@ static const char *VERTEX =
 static const char *HEADER =
     "#version 300 es\n"
     "precision mediump float;\n"
-    "uniform sampler2D u_screen; uniform vec2 u_size; uniform float u_time;\n"
+    "uniform sampler2D u_screen; uniform sampler2D u_previous; uniform vec2 u_size; uniform float u_time;\n"
     "in vec2 v_uv; out vec4 color;\n"
     "#line 1\n";                                    /* so errors count lines from the top of the extension's shader */
 
@@ -86,12 +88,19 @@ static bool start_gpu(void) {
     glBufferData(GL_ARRAY_BUFFER, sizeof quad, quad, GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, 0);
-    glGenTextures(1, &tex);
+    GLuint both[2];
+    glGenTextures(2, both);
+    tex = both[0]; prev_tex = both[1];
+    for (int i = 0; i < 2; i++) {
+        glBindTexture(GL_TEXTURE_2D, both[i]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    glBindTexture(GL_TEXTURE_2D, prev_tex);                   /* black until the first frame is kept */
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, (const unsigned char[3]){ 0, 0, 0 });
     glBindTexture(GL_TEXTURE_2D, tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     return true;
 }
 
@@ -129,11 +138,15 @@ const char *glass_shader(const char *fragment) {
     return NULL;
 }
 
-void glass_value(const char *name, float v) {
-    for (int i = 0; i < nvalues; i++) if (!strcmp(values[i].name, name)) { values[i].v = v; return; }
-    if (nvalues == MAX_VALUES) return;
+const char *glass_value(const char *name, const float *v, int n) {
+    if (strlen(name) >= sizeof values[0].name) return "the name is too long (47 letters at most)";
+    for (int i = 0; i < nvalues; i++)
+        if (!strcmp(values[i].name, name)) { memcpy(values[i].v, v, sizeof(float) * n); values[i].n = n; return NULL; }
+    if (nvalues == MAX_VALUES) return "too many different values (64 at most)";
     snprintf(values[nvalues].name, sizeof values[nvalues].name, "%s", name);
-    values[nvalues++].v = v;
+    memcpy(values[nvalues].v, v, sizeof(float) * n);
+    values[nvalues++].n = n;
+    return NULL;
 }
 
 /* ------------------------------------------------------------------ showing */
@@ -151,10 +164,30 @@ void glass_show(void) {
         glUniform1f(glGetUniformLocation(prog, "u_time"), (float) (now_seconds() - started));
         for (int i = 0; i < nvalues; i++) {
             GLint at = glGetUniformLocation(prog, values[i].name);
-            if (at >= 0) glUniform1f(at, values[i].v);
+            const float *v = values[i].v;
+            if (at < 0) continue;
+            if (values[i].n == 1) glUniform1f(at, v[0]);
+            else if (values[i].n == 2) glUniform2f(at, v[0], v[1]);
+            else if (values[i].n == 3) glUniform3f(at, v[0], v[1], v[2]);
+            else glUniform4f(at, v[0], v[1], v[2], v[3]);
+        }
+        GLint prev_at = glGetUniformLocation(prog, "u_previous");
+        if (prev_at >= 0) {                                   /* only when the glass asks for last frame */
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, prev_tex);
+            glUniform1i(prev_at, 1);
+            glActiveTexture(GL_TEXTURE0);
         }
         glBindVertexArray(vao);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (prev_at >= 0) {                                   /* keep this frame for the next one */
+            glBindTexture(GL_TEXTURE_2D, prev_tex);
+            if (prev_w != CV.w || prev_h != CV.h) {
+                glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 0, 0, CV.w, CV.h, 0);
+                prev_w = CV.w; prev_h = CV.h;
+            } else glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, CV.w, CV.h);
+            glBindTexture(GL_TEXTURE_2D, tex);
+        }
         SDL_GL_SwapWindow(win);
         return;
     }

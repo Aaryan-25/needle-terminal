@@ -6,7 +6,7 @@
 -- Two kinds:
 --   action   does something, and has Needle's own way of doing it (the default). Extensions can hook it:
 --              before(point, fn)    fn(…) runs first; returning needle.STOP stops it there
---                                   (`return needle.STOP, value` makes `value` the answer)
+--                                   (`return needle.STOP, a, b` makes a, b the answers)
 --              after(point, fn)     fn(answer, …) runs after, and sees the answer
 --              replace(point, fn)   fn(original, …) runs *instead*; call original(…) to still do the usual
 --   signal   just news ("doc.changed", "tick", "start" …). Extensions listen with on(point, fn).
@@ -14,7 +14,8 @@
 --
 -- Safety: every hook runs protected. If it errors, the error goes to the journal with the extension's name
 -- and the file and line, and Needle carries on: a broken `before`/`after` is skipped, a broken `replace`
--- falls back to the original. One bad extension can't take Needle down.
+-- falls back to the original (unless it already called it). Code that runs longer than touch.limit seconds
+-- (an endless loop) is stopped the same way.
 --
 -- Ownership: every hook remembers which extension made it (touch.owner while that extension runs), so the
 -- extension menu can list who touches what, and turning an extension off removes all its hooks.
@@ -53,11 +54,25 @@ function touch.signal(name, about, info)
 end
 
 -- ------------------------------------------------------------------ running someone's code safely
+-- An extension's code may run for at most touch.limit seconds at a time (an endless loop is stopped with an
+-- error, instead of freezing Needle). The clock is checked every 100 000 Lua steps, so it costs nothing.
+touch.limit = 2
+local deadline = nil
+local function watchdog()
+  if deadline and nc.time() > deadline then
+    deadline = nil                                       -- (so the error itself can unwind)
+    error("took longer than " .. touch.limit .. " seconds, so Needle stopped it", 2)
+  end
+end
+
 -- touch.guard(owner, fn, …) → true, answers…   or false, error   (the error is already in the journal)
 function touch.guard(owner, fn, ...)
   local before = touch.owner
   touch.owner = owner
+  local outer = deadline == nil and owner ~= "needle"
+  if outer then deadline = nc.time() + touch.limit; debug.sethook(watchdog, "", 100000) end
   local r = table.pack(xpcall(fn, debug.traceback, ...))
+  if outer then deadline = nil; debug.sethook() end
   touch.owner = before
   if not r[1] then
     local trace = tostring(r[2])
@@ -106,6 +121,16 @@ function touch.unhook_owner(owner)
   end
 end
 
+-- an extension is off: the points it made stop doing its things (they wait for it, "not defined yet")
+function touch.forget_owner(owner)
+  for _, p in pairs(touch.points) do
+    if p.owner == owner and (p.kind == "action" or p.kind == "signal") then
+      p.kind, p.default, p.about = "not defined yet", nil, p.about .. " (its extension, " .. owner .. ", is off)"
+      p.owner = nil
+    end
+  end
+end
+
 -- every hook an extension has, for the menu: { {point=, how=, calls=, fails=}, … }
 function touch.hooks_of(owner)
   local out = {}
@@ -127,9 +152,11 @@ local function chain(p, i)
   local h = p.replace[i]
   local under = chain(p, i - 1)
   return function(...)
-    local r = run_hook(h, under, ...)
+    local called = false
+    local function original(...) called = true; return under(...) end
+    local r = run_hook(h, original, ...)
     if r[1] then return table.unpack(r, 2, r.n) end
-    return under(...)                                  -- it failed: do it the usual way instead
+    if not called then return under(...) end          -- it failed before doing anything: do it the usual way
   end
 end
 
@@ -139,7 +166,7 @@ function touch.call(name, ...)
   p.calls = p.calls + 1
   for _, h in ipairs(p.before) do
     local r = run_hook(h, ...)
-    if r[1] and r[2] == STOP then return r[3] end
+    if r[1] and r[2] == STOP then return table.unpack(r, 3, r.n) end
   end
   local answer = table.pack(chain(p, #p.replace)(...))
   for _, h in ipairs(p.after) do run_hook(h, answer[1], ...) end

@@ -28,7 +28,16 @@ ext.places = {
   { dir = nc.config_dir .. "/extensions", origin = "yours" },
 }
 local off_file = nc.config_dir .. "/extensions-off.txt"
-local FIELDS = { name = true, about = true, kind = true, run = true, needs = true, version = true, author = true, power = true, key = true }
+local FIELDS = { name = true, about = true, kind = true, run = true, needs = true, version = true, author = true,
+                 power = true, key = true, needle = true }
+-- "needle" is Needle's own name for what it owns: an extension with that name would take the core away with it
+local RESERVED = { needle = true }
+
+-- "1.2" → 1.002 (to compare versions)
+local function version_number(v)
+  local a, b = tostring(v):match("^%s*(%d+)%.?(%d*)")
+  return a and (tonumber(a) + (tonumber(b) or 0) / 1000) or nil
+end
 
 -- ------------------------------------------------------------------ extension.txt
 -- read_about(folder) → about (a table). Mistakes don't stop it: they go into about.problems, with their line.
@@ -46,8 +55,10 @@ function ext.read_about(dir, folder_name)
       local k, v = line:match("^%s*([%w_]+)%s*:%s*(.-)%s*$")
       if not k then
         a.problems[#a.problems + 1] = { where = "extension.txt:" .. n, text = "not a `field: value` line: " .. line }
+      elseif k:match("^x_") then
+        a[k] = v                                         -- x_anything: the extension's own fields, kept for it
       elseif not FIELDS[k] then
-        a.problems[#a.problems + 1] = { where = "extension.txt:" .. n, text = "\"" .. k .. "\" isn't a field Needle knows (ignored)" }
+        a.problems[#a.problems + 1] = { where = "extension.txt:" .. n, text = "\"" .. k .. "\" isn't a field Needle knows (ignored; your own fields start with x_)" }
       elseif k == "needs" then
         for need in v:gmatch("[^,%s]+") do a.needs[#a.needs + 1] = need end
       else
@@ -66,6 +77,17 @@ function ext.read_about(dir, folder_name)
     if not a.run then a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "kind is program, but there's no `run:` line saying what to start" } end
   else
     a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "kind must be lua or program, not \"" .. a.kind .. "\"" }
+  end
+  if RESERVED[a.name] then
+    a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "\"" .. a.name .. "\" is Needle's own name: give it another" }
+  end
+  if a.needle then                                       -- needle: 1.2   (the oldest Needle it works with)
+    local want, have = version_number(a.needle), version_number(needle.version)
+    if not want then
+      a.problems[#a.problems + 1] = { where = "extension.txt", text = "needle: should be a version like 1.0" }
+    elseif want > have then
+      a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "needs Needle " .. a.needle .. " or newer (this is " .. needle.version .. ")" }
+    end
   end
   if a.power ~= "normal" and a.power ~= "full" then
     a.problems[#a.problems + 1] = { where = "extension.txt", text = "power must be normal or full (using normal)" }
@@ -167,12 +189,18 @@ end
 -- ------------------------------------------------------------------ loading and unloading one
 -- take away everything it made (its hooks, commands, keys, overlays, program)
 function ext.clean(rec)
+  if RESERVED[rec.name] then return end                  -- never: that would take away Needle's own things
   for i = #rec.cleanups, 1, -1 do touch.guard(rec.name, rec.cleanups[i]) end
   rec.cleanups = {}
   touch.unhook_owner(rec.name)
-  commands.remove_owner(rec.name)
+  touch.forget_owner(rec.name)                           -- touch points it made stop running its code
+  commands.remove_owner(rec.name)                        -- (commands it replaced come back)
   needle.views.remove_owner(rec.name)
-  if needle.bridge then needle.bridge.stop(rec) end
+  if needle.animating[rec.name] then needle.animating[rec.name] = nil; nc.frames(next(needle.animating) ~= nil) end
+  if needle.bridge then
+    needle.bridge.stop(rec)
+    needle.bridge.remove_owner(rec.name)                 -- calls it gave programs
+  end
   nc.redraw()
 end
 
@@ -233,20 +261,32 @@ end
 
 -- load in an order where everything an extension needs comes before it
 local function in_order()
-  local done, out, visiting = {}, {}, {}
-  local function visit(rec, path)
+  local done, out, visiting, stack = {}, {}, {}, {}
+  local function visit(rec)
     if done[rec] then return end
-    if visiting[rec] then
-      rec.problems[#rec.problems + 1] = { fatal = true, where = "extension.txt", text = "its needs go round in a circle: " .. path .. rec.name }
+    if visiting[rec] then                                -- a circle: every extension in it fails, saying so
+      local circle, inside = {}, false
+      for _, r in ipairs(stack) do
+        if r == rec then inside = true end
+        if inside then circle[#circle + 1] = r end
+      end
+      local names = {}
+      for _, r in ipairs(circle) do names[#names + 1] = r.name end
+      names[#names + 1] = rec.name
+      for _, r in ipairs(circle) do
+        r.problems[#r.problems + 1] = { fatal = true, where = "extension.txt", text = "its needs go round in a circle: " .. table.concat(names, " → ") }
+      end
       return
     end
     visiting[rec] = true
-    for _, n in ipairs(rec.needs) do if ext.by_name[n] then visit(ext.by_name[n], path .. rec.name .. " → ") end end
+    stack[#stack + 1] = rec
+    for _, n in ipairs(rec.needs) do if ext.by_name[n] then visit(ext.by_name[n]) end end
+    stack[#stack] = nil
     visiting[rec] = nil
     done[rec] = true
     out[#out + 1] = rec
   end
-  for _, rec in ipairs(ext.list) do visit(rec, "") end
+  for _, rec in ipairs(ext.list) do visit(rec) end
   return out
 end
 

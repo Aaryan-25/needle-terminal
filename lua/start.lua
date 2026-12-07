@@ -40,6 +40,14 @@ needle.commands, needle.command, needle.key, needle.run = commands, commands.add
 local wake_at = math.huge
 function needle.wake_in(seconds) wake_at = math.min(wake_at, nc.time() + seconds) end
 
+-- needle.animate(true): "draw every frame, I'm moving something" (a clock, a CRT's flicker). Each extension
+-- asks for itself; frames keep coming while anyone still wants them, and stop when its extension is turned off.
+needle.animating = {}
+function needle.animate(on)
+  needle.animating[touch.owner] = on and true or nil
+  nc.frames(next(needle.animating) ~= nil)
+end
+
 needle.look = require "look"
 needle.look.apply()
 
@@ -60,12 +68,15 @@ touch.signal("tick", "About 2 to 60 times a second (more while programs run or s
 touch.signal("focus", "The window got or lost the keyboard.", { args = "true / false" })
 touch.signal("key_up", "A key was let go.", { args = "keys" })
 touch.signal("bye", "Needle is closing.")
+touch.signal("composing", "Typing in progress from an input method (Hindi, Japanese …): not typed yet.", { args = "text, start, length" })
+touch.signal("touch", "A finger on a touch screen.", { args = "kind (down/up/move), finger, x, y, pressure" })
+touch.signal("resized", "The window changed size.", { args = "w, h (pixels)" })
 touch.signal("setting.changed", "A setting changed.", { args = "name, value" })
 
 -- ------------------------------------------------------------------ events from main.c
 local swallow_text = false    -- a key that ran a command also sends its letter: that letter isn't typed
 
-function needle_event(kind, a, b, c, d)
+function needle_event(kind, a, b, c, d, ...)
   if kind == "tick" then
     swallow_text = false
     local now = nc.time()
@@ -77,9 +88,12 @@ function needle_event(kind, a, b, c, d)
     touch.call("draw", nc.size())
     return
   elseif kind == "key" then
-    if touch.call("key", a) then swallow_text = true end
+    swallow_text = touch.call("key", a, b) and true or false   -- (decided again at every key: fast typing loses nothing)
   elseif kind == "text" then
     if swallow_text then swallow_text = false else touch.call("text", a) end
+  elseif kind == "composing" then touch.emit("composing", a, b, c)
+  elseif kind == "touch" then touch.emit("touch", a, b, c, d, ...)
+  elseif kind == "resized" then touch.emit("resized", a, b)
   elseif kind == "key_up" then touch.emit("key_up", a)
   elseif kind == "mouse_down" then touch.call("mouse", "down", a, b, c, d)
   elseif kind == "mouse_up" then touch.call("mouse", "up", a, b, c)
@@ -99,7 +113,7 @@ end
 -- ------------------------------------------------------------------ start
 needle.show(needle.Doc.new())
 needle.extensions.load_all()
-for _, path in ipairs(FILES) do needle.open(path) end
+for _, path in ipairs(FILES) do touch.guard("needle", needle.open, path) end   -- a folder or unreadable file: said, not fatal
 touch.emit("start")
 
 if MODE == "check" then

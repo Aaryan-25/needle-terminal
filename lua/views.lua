@@ -21,7 +21,8 @@ local View = {}
 View.__index = View
 View.name = "view"
 function View:extend() local c = setmetatable({}, { __index = self }); c.__index = c; return c end
-function View:new(...) local v = setmetatable({}, self); if v.init then v:init(...) end; return v end
+-- a view belongs to the extension that made it: its errors are counted there, and it goes when that one is off
+function View:new(...) local v = setmetatable({ owner = touch.owner }, self); if v.init then v:init(...) end; return v end
 function View:draw(x, y, w, h) end
 function View:text(t) end
 function View:mouse(kind, x, y, button, clicks) end
@@ -54,6 +55,7 @@ function views.remove_owner(owner)
   for i = #views.overlays, 1, -1 do if views.overlays[i].owner == owner then table.remove(views.overlays, i) end end
   for i = #views.areas, 1, -1 do if views.areas[i].view.owner == owner then table.remove(views.areas, i) end end
   if needle.focus and needle.focus.owner == owner then needle.focus = needle.main end
+  if views.captured and views.captured.owner == owner then views.captured = nil end
 end
 
 -- ------------------------------------------------------------------ drawing
@@ -78,8 +80,21 @@ end, { args = "w, h", answer = "the areas" })
 touch.action("draw", "Draws the whole screen: the areas, the overlays, then the bottom line.", function(w, h)
   nc.rect(0, 0, w, h, needle.look.background)
   local ok, areas = touch.guard("needle", touch.call, "layout", w, h)
-  views.areas = (ok and type(areas) == "table") and areas or { { view = needle.main, x = 0, y = 0, w = w, h = h - views.line_height() } }
-  for _, a in ipairs(views.areas) do draw_view(a.view, a.x, a.y, a.w, a.h) end
+  -- only areas that make sense are drawn: one broken layout never blanks the screen (or the menu)
+  local good = {}
+  for i, a in ipairs((ok and type(areas) == "table") and areas or {}) do
+    if type(a) == "table" and type(a.view) == "table" and type(a.view.draw) == "function"
+       and math.type(a.x) and math.type(a.y) and math.type(a.w) and math.type(a.h) then
+      good[#good + 1] = a
+    elseif not views.warned then
+      views.warned = true
+      needle.journal.add("error", touch.points.layout.replace[#touch.points.layout.replace] and touch.points.layout.replace[#touch.points.layout.replace].owner or "needle",
+        "layout area " .. i .. " isn't { view = a view, x =, y =, w =, h = numbers }: it's skipped")
+    end
+  end
+  if #good == 0 then good = { { view = needle.main, x = 0, y = 0, w = w, h = h - views.line_height() } } end
+  views.areas = good
+  for _, a in ipairs(views.areas) do draw_view(a.view, math.floor(a.x), math.floor(a.y), math.floor(a.w), math.floor(a.h)) end
   for _, o in ipairs(views.overlays) do draw_view(o, 0, 0, w, h) end
   local lh = views.line_height()
   touch.call("draw.line", 0, h - lh, w, lh)
@@ -100,11 +115,17 @@ function views.view_at(x, y)
   for i = #views.areas, 1, -1 do if inside(views.areas[i].view, x, y) then return views.areas[i].view end end
 end
 
-touch.action("mouse", "The mouse was pressed, let go or moved: goes to the view under it.", function(kind, x, y, button, clicks)
+-- A view that's pressed keeps the mouse until it's let go (views.captured), so dragging out of it still
+-- reaches it: selecting text past the edge, resizing a panel.
+touch.action("mouse", "The mouse was pressed, let go or moved: goes to the view under it (or the one being dragged).", function(kind, x, y, button, clicks)
   views.mouse_x, views.mouse_y = x, y
-  local v = views.view_at(x, y)
+  local v = views.captured or views.view_at(x, y)
+  if kind == "up" then views.captured = nil end
   if not v then return end
-  if kind == "down" and not views.top() and v ~= needle.line then views.focus(v) end
+  if kind == "down" then
+    views.captured = v
+    if not views.top() and v ~= needle.line then views.focus(v) end
+  end
   touch.guard(v.owner or "needle", v.mouse, v, kind, x, y, button, clicks)
 end, { args = "kind (down/up/move), x, y, button, clicks" })
 

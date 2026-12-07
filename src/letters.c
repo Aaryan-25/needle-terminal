@@ -25,10 +25,20 @@ struct Font {
     Font *fallback;             /* asked for letters this font doesn't have (font_fallback) */
 };
 
-void font_fallback(Font *f, Font *other) { f->fallback = other; }
+/* letters f lacks are drawn by other; the letters made so far are forgotten, so they're asked again */
+void font_fallback(Font *f, Font *other) {
+    f->fallback = other;
+    for (int p = 0; p < PAGES; p++) {
+        if (!f->pages[p]) continue;
+        for (int i = 0; i < 256; i++) free(f->pages[p][i].bitmap);
+        free(f->pages[p]); f->pages[p] = NULL;
+    }
+}
+Font *font_fallback_of(Font *f) { return f->fallback; }
 
 /* ------------------------------------------------------------------ loading */
 Font *font_load(const char *path, float px) {
+    if (!(px >= 1 && px <= 1000)) return NULL;                /* (also catches NaN) */
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
@@ -79,7 +89,7 @@ static Glyph *glyph(Font *f, unsigned cp) {
         g->advance = (int) (adv * f->scale + 0.5f);
         g->bitmap = stbtt_GetGlyphBitmap(&f->info, f->scale, f->scale, index, &g->w, &g->h, &g->xoff, &g->yoff);
     }
-    if (g->other) return glyph(f->fallback, cp);
+    if (g->other && f->fallback) return glyph(f->fallback, cp);   /* (a chain can't loop: door.c refuses circles) */
     return g;
 }
 

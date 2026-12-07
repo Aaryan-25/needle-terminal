@@ -15,11 +15,16 @@ local journal = require "journal"
 
 local commands = { list = {}, keys = {} }    -- keys["ctrl+s"] = { {command=, owner=}, … } newest first
 
+-- A command can be replaced by another extension; the one it replaced is kept underneath, and comes back
+-- when the replacer is turned off.
 function commands.add(name, about, fn, when)
-  if commands.list[name] and commands.list[name].owner ~= touch.owner then
-    journal.add("info", touch.owner, "replaces the command \"" .. name .. "\" (it was " .. commands.list[name].owner .. "'s)")
+  local old = commands.list[name]
+  if old and old.owner ~= touch.owner then
+    journal.add("info", touch.owner, "replaces the command \"" .. name .. "\" (it was " .. old.owner .. "'s)")
   end
-  commands.list[name] = { name = name, about = about or "", fn = fn, when = when, owner = touch.owner }
+  local under = old
+  while under and under.owner == touch.owner do under = under.under end   -- redefining your own: no pile-up
+  commands.list[name] = { name = name, about = about or "", fn = fn, when = when, owner = touch.owner, under = under }
 end
 
 function commands.bind(keys, name)
@@ -46,13 +51,13 @@ touch.action("command", "Runs a command by its name.", function(name, ...)
   return table.unpack(r, 1, r.n)
 end, { args = "name, …", answer = "whatever the command answers" })
 
-touch.action("key", "A key was pressed: runs the command bound to it, if it can run now.", function(keys)
+touch.action("key", "A key was pressed: runs the command bound to it, if it can run now.", function(keys, repeating)
   for _, b in ipairs(commands.keys[keys] or {}) do
     local c = commands.list[b.command]
     if c and commands.ready(c) then commands.run(b.command) return true end
   end
   return false
-end, { args = "keys (\"ctrl+s\")", answer = "true when a command ran" })
+end, { args = "keys (\"ctrl+s\"), repeating (true while held down)", answer = "true when a command ran" })
 
 -- the keys bound to a command, as one string ("ctrl+s, f2")
 function commands.keys_for(name)
@@ -66,7 +71,17 @@ end
 
 -- remove an extension's commands and keys (turned off / reloading)
 function commands.remove_owner(owner)
-  for name, c in pairs(commands.list) do if c.owner == owner then commands.list[name] = nil end end
+  for name, c in pairs(commands.list) do
+    local keep, prev = c, nil                          -- take the owner's layers out; what's under comes back
+    local layer = c
+    while layer do
+      if layer.owner == owner then
+        if prev then prev.under = layer.under else keep = layer.under end
+      else prev = layer end
+      layer = layer.under
+    end
+    commands.list[name] = keep
+  end
   for keys, list in pairs(commands.keys) do
     for i = #list, 1, -1 do if list[i].owner == owner then table.remove(list, i) end end
     if #list == 0 then commands.keys[keys] = nil end

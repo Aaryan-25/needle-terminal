@@ -22,7 +22,7 @@ settings.define("look.tab_width", 4, "How many spaces a tab looks like.")
 
 -- the first font that exists: the setting, fonts/needle.ttf, the system's monospace, then common places
 local function find_font()
-  local want = settings.get("look.font")
+  local want = tostring(settings.get("look.font") or "")
   local tries = { want ~= "" and want or nil, nc.data_dir .. "/fonts/needle.ttf" }
   local p = io.popen("fc-match -f '%{file}' monospace 2>/dev/null")
   if p then local f = p:read("*a"); p:close(); if f ~= "" then tries[#tries + 1] = f end end
@@ -32,23 +32,37 @@ local function find_font()
   end
   for _, f in ipairs(tries) do
     if f then
-      local font = nc.font(f, settings.get("look.font_size"))
+      local font = nc.font(f, look.size)
       if font then return font, f end
     end
   end
   error("no font found: put any .ttf file at " .. nc.data_dir .. "/fonts/needle.ttf")
 end
 
+-- a setting typed wrong (font_size = big) never stops Needle: the default is used, and the journal says so
+local function number_setting(name, default, low, high)
+  local v = tonumber(settings.get(name))
+  if not v then
+    needle.journal.add("error", "needle", "settings: " .. name .. " should be a number, not \"" .. tostring(settings.get(name)) .. "\" (using " .. default .. ")")
+    return default
+  end
+  return math.max(low, math.min(high, v))
+end
+
 function look.apply()
-  look.font, look.font_file = find_font()
+  look.size = number_setting("look.font_size", 17, 4, 300)
+  local ok, font, file = pcall(find_font)
+  if not ok then error(font, 0) end
+  look.font, look.font_file = font, file
   local last = look.font                               -- a chain: font → first fallback → second …
-  for path in tostring(settings.get("look.fallback_fonts")):gmatch("[^,]+") do
-    local f = nc.font(path:match("^%s*(.-)%s*$"), settings.get("look.font_size"))
+  for path in tostring(settings.get("look.fallback_fonts") or ""):gmatch("[^,]+") do
+    local f = nc.font(path:match("^%s*(.-)%s*$"), look.size)
     if f then last:fallback(f); last = f end
   end
   for _, k in ipairs { "background", "text", "dim", "selection", "cursor", "line_background", "tab_width" } do
     look[k] = settings.get("look." .. k)
   end
+  look.tab_width = number_setting("look.tab_width", 4, 1, 16)
   nc.redraw()
 end
 

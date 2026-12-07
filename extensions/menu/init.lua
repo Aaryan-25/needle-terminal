@@ -98,7 +98,7 @@ function Menu:draw(x, y, w, h)
   if pick < first then first = pick end
   if pick >= first + rows then first = pick - rows + 1 end
   self.list_top[self.tab] = first
-  self.list_spot = { x = x + 16, y = top, w = list_w, lh = lh, first = first }
+  self.list_spot = { x = x + 16, y = top, w = list_w, lh = lh, first = first, bottom = top + rows * lh }
   nc.clip(x + 16, top, list_w, bottom - top)
   for i = first, math.min(#list, first + rows - 1) do
     local ry = top + (i - first) * lh
@@ -143,7 +143,7 @@ function Menu:mouse(kind, mx, my, button, clicks)
     if mx >= s[1] and mx < s[2] and my < self.list_spot.y then self.tab, self.detail_top = i, 0; nc.redraw() return end
   end
   local l = self.list_spot
-  if l and mx >= l.x and mx < l.x + l.w and my >= l.y then
+  if l and mx >= l.x and mx < l.x + l.w and my >= l.y and my < l.bottom then
     local i = l.first + math.floor((my - l.y) / l.lh)
     if items()[i] then
       self.pick[self.tab], self.detail_top = i, 0
@@ -158,8 +158,11 @@ function Menu:wheel(dx, dy)
   if d and needle.views.mouse_x >= d.x then
     self.detail_top = math.max(0, math.min(math.max(0, (self.detail_h or 0) - d.h + 40), self.detail_top - dy * 40))
   else
-    self.pick[self.tab] = math.max(1, math.min(#items(), (self.pick[self.tab] or 1) - math.floor(dy * 3)))
-    self.detail_top = 0
+    self.wheel_y = (self.wheel_y or 0) + dy * 3                -- small touchpad steps add up, both ways
+    local rows = self.wheel_y >= 0 and math.floor(self.wheel_y) or math.ceil(self.wheel_y)
+    self.wheel_y = self.wheel_y - rows
+    self.pick[self.tab] = math.max(1, math.min(#items(), (self.pick[self.tab] or 1) - rows))
+    if rows ~= 0 then self.detail_top = 0 end
   end
   nc.redraw()
 end
@@ -172,7 +175,12 @@ end
 
 needle.command("menu", "Opens the extension menu.", function()
   if open() then needle.close_overlay(menu) else
-    needle.extensions.find_new()                     -- a folder you just copied in shows up
+    for _, name in ipairs(needle.extensions.find_new()) do   -- a folder you just copied in shows up, and starts
+      local off = false
+      local f = io.open(nc.config_dir .. "/extensions-off.txt", "r")
+      if f then for line in f:lines() do if line:match("^%s*(%S+)") == name then off = true end end f:close() end
+      if not off then needle.extensions.turn_on(name) end
+    end
     needle.overlay(menu)
   end
 end, function() return not needle.line.asking end)
@@ -223,8 +231,9 @@ needle.on("key", function(keys) menu.last_key = keys end)
 
 needle.after("doc.save", function(ok, doc)
   if not ok or not ext.get("reload_on_save") or not doc.path then return end
+  if needle.bridge.calling then return end           -- saved by a program extension: never reloads code
   for _, r in ipairs(needle.extensions.list) do
-    if r.name ~= ext.name and doc.path:sub(1, #r.dir + 1) == r.dir .. "/" then
+    if r.name ~= ext.name and r.status ~= "off" and doc.path:sub(1, #r.dir + 1) == r.dir .. "/" then
       local on = needle.extensions.reload(r.name)
       needle.say(on and ("Reloaded " .. r.name .. ": it's on") or ("Reloaded " .. r.name .. ": " .. r.status .. ", " .. tostring(r.why) .. " (Ctrl+E)"), 6)
     end

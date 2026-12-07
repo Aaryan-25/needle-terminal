@@ -8,11 +8,13 @@
  *   needle --check           load every extension, print what loaded and what failed, then quit
  *   needle --test FILE.lua   run a test script with no window on screen (see tests/)
  *   NEEDLE_DRAW=plain        never use the GPU
+ *   NEEDLE_SIZE=320x240      the window's size at start (small screens; nc.window_size changes it later)
  *
  * All C does with an event is give it a name and pass it on. What a key *does* is decided in Lua, so every
  * key can be changed by an extension.
  */
 #include "needle.h"
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +22,12 @@
 #include <unistd.h>
 
 static lua_State *L;
+static volatile sig_atomic_t stop_asked;   /* Ctrl+C / kill: the first asks Needle to quit, the second ends it at once */
+
+static void on_stop_signal(int sig) {
+    if (stop_asked) _exit(128 + sig);       /* asked twice: Needle (or an extension) isn't listening, so it ends now */
+    stop_asked = 1;
+}
 
 double now_seconds(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
@@ -54,7 +62,7 @@ static void key_name(SDL_KeyboardEvent *k, char *out, int len) {
     char low[64]; int i = 0;
     for (; base[i] && i < 63; i++) low[i] = (base[i] >= 'A' && base[i] <= 'Z') ? base[i] + 32 : base[i];
     low[i] = 0;
-    for (char *c = low; *c; c++) if (*c == ' ') *c = '-';     /* "Page Down" → "page-down" */
+    for (char *c = low; *c; c++) if (*c == ' ') *c = '-';     /* "Keypad Enter" → "keypad-enter" */
     snprintf(out, len, "%s%s%s%s%s", (k->mod & SDL_KMOD_CTRL) ? "ctrl+" : "", (k->mod & SDL_KMOD_ALT) ? "alt+" : "",
              (k->mod & SDL_KMOD_GUI) ? "super+" : "", (k->mod & SDL_KMOD_SHIFT) ? "shift+" : "", low);
 }
@@ -73,7 +81,7 @@ static void handle(SDL_Event *e) {
     case SDL_EVENT_KEY_DOWN:
         if (only_modifier(e->key.key)) break;
         key_name(&e->key, name, sizeof name);
-        send("key", "s", name);
+        send("key", "sb", name, (int) e->key.repeat);          /* repeat: the key is being held down */
         break;
     case SDL_EVENT_KEY_UP:
         if (only_modifier(e->key.key)) break;
@@ -81,6 +89,14 @@ static void handle(SDL_Event *e) {
         send("key_up", "s", name);
         break;
     case SDL_EVENT_TEXT_INPUT: send("text", "s", e->text.text); break;
+    case SDL_EVENT_TEXT_EDITING:                               /* typing in progress (input methods: Hindi, Japanese …) */
+        send("composing", "sii", e->edit.text ? e->edit.text : "", (int) e->edit.start, (int) e->edit.length); break;
+    case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_MOTION: {
+        int pw = 1, ph = 1; if (WIN) SDL_GetWindowSizeInPixels(WIN, &pw, &ph);   /* touch is 0..1: made into pixels */
+        const char *kind = e->type == SDL_EVENT_FINGER_DOWN ? "down" : e->type == SDL_EVENT_FINGER_UP ? "up" : "move";
+        send("touch", "siiin", kind, (int) e->tfinger.fingerID, (int) (e->tfinger.x * pw), (int) (e->tfinger.y * ph), (double) e->tfinger.pressure);
+        break;
+    }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         send("mouse_down", "iiii", (int) (e->button.x * d), (int) (e->button.y * d), e->button.button, e->button.clicks); break;
     case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -90,7 +106,8 @@ static void handle(SDL_Event *e) {
     case SDL_EVENT_DROP_FILE: send("drop", "s", e->drop.data); break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: send("focus", "b", 1); break;
     case SDL_EVENT_WINDOW_FOCUS_LOST: send("focus", "b", 0); break;
-    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_EXPOSED: WANT_DRAW = true; break;
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: send("resized", "ii", (int) e->window.data1, (int) e->window.data2); WANT_DRAW = true; break;
+    case SDL_EVENT_WINDOW_EXPOSED: WANT_DRAW = true; break;
     default: break;
     }
 }
@@ -129,13 +146,23 @@ int main(int argc, char **argv) {
         }
     }
     bool headless = (!strcmp(mode, "check") || !strcmp(mode, "test")) && !getenv("NEEDLE_TEST_GPU");   /* NEEDLE_TEST_GPU=1: a real window */
+    signal(SIGPIPE, SIG_IGN);                                   /* a program that ended can't take Needle with it */
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");              /* Needle handles Ctrl+C / kill itself (above) */
+    struct sigaction sa = { 0 };
+    sa.sa_handler = on_stop_signal;
+    sigaction(SIGINT, &sa, NULL); sigaction(SIGTERM, &sa, NULL);
     if (headless && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "needle: can't start SDL: %s\n", SDL_GetError()); return 1; }
     DATA_DIR = find_data_dir();
 
     const char *draw = getenv("NEEDLE_DRAW");
     bool want_gpu = !headless && !(draw && !strcmp(draw, "plain"));
-    WIN = glass_open("Needle", 1000, 680, want_gpu);
+    int start_w = 1000, start_h = 680;
+    const char *size = getenv("NEEDLE_SIZE");
+    if (size && sscanf(size, "%dx%d", &start_w, &start_h) != 2) { start_w = 1000; start_h = 680; }
+    if (start_w < 1) start_w = 1;
+    if (start_h < 1) start_h = 1;
+    WIN = glass_open("Needle", start_w, start_h, want_gpu);
     if (!WIN) { fprintf(stderr, "needle: can't open a window: %s\n", SDL_GetError()); return 1; }
     SDL_StartTextInput(WIN);
     int pw, ph; SDL_GetWindowSizeInPixels(WIN, &pw, &ph);
@@ -170,6 +197,7 @@ int main(int argc, char **argv) {
         int wait_ms = (WANT_DRAW || WANT_FRAMES) ? 0 : (int) ((next_tick - t) * 1000);
         if (wait_ms < 0) wait_ms = 0;
         if (wait_ms > 500) wait_ms = 500;
+        if (stop_asked == 1) { stop_asked = 2; send("quit", NULL); }   /* Ctrl+C in the terminal: like closing the window */
         SDL_Event e;
         if (SDL_WaitEventTimeout(&e, wait_ms)) {
             handle(&e);

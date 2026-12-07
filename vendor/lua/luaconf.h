@@ -765,7 +765,9 @@
 ** of a function in debug information.
 ** CHANGE it if you want a different size.
 */
+#ifndef LUA_IDSIZE	/* Needle: may be set from the Makefile */
 #define LUA_IDSIZE	60
+#endif
 
 
 /*

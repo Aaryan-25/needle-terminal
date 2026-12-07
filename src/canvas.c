@@ -75,19 +75,16 @@ void canvas_rect(int x, int y, int w, int h, uint32_t color) {
     }
 }
 
-/* a picture (RGBA pixels), stretched to w × h with nearest-neighbour: simple and sharp */
+/* a picture (RGBA pixels), stretched to w × h with nearest-neighbour: simple and sharp.
+ * Only the part inside the clip is visited, and the sums are 64-bit, so any size is safe. */
 void canvas_picture(const uint32_t *src, int sw, int sh, int x, int y, int w, int h) {
-    if (w <= 0 || h <= 0) return;
-    for (int j = 0; j < h; j++) {
-        int dy = y + j;
-        if (dy < CV.cy || dy >= CV.cy + CV.ch) continue;
-        const uint32_t *srow = &src[(j * sh / h) * sw];
-        for (int i = 0; i < w; i++) {
-            int dx = x + i;
-            if (dx < CV.cx || dx >= CV.cx + CV.cw) continue;
-            uint32_t *p = &CV.px[dy * CV.w + dx];
-            *p = mix(*p, srow[i * sw / w], 255);
-        }
+    if (w <= 0 || h <= 0 || sw <= 0 || sh <= 0) return;
+    int j0 = CV.cy - y > 0 ? CV.cy - y : 0, j1 = CV.cy + CV.ch - y < h ? CV.cy + CV.ch - y : h;
+    int i0 = CV.cx - x > 0 ? CV.cx - x : 0, i1 = CV.cx + CV.cw - x < w ? CV.cx + CV.cw - x : w;
+    for (int j = j0; j < j1; j++) {
+        const uint32_t *srow = &src[(int64_t) j * sh / h * sw];
+        uint32_t *drow = &CV.px[(y + j) * CV.w];
+        for (int i = i0; i < i1; i++) drow[x + i] = mix(drow[x + i], srow[(int64_t) i * sw / w], 255);
     }
 }
 

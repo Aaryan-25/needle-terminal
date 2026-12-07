@@ -117,7 +117,7 @@ function E.details(r)
   if #sets > 0 then
     add(d, "ITS SETTINGS", "head")
     for _, s in ipairs(sets) do add(d, s.name .. " = " .. tostring(needle.setting(s.name)) .. "   " .. s.about) end
-    add(d, "(change them in ~/.config/needle/settings.txt)", "dim")
+    add(d, "(change them in " .. nc.config_dir .. "/settings.txt)", "dim")
     add(d, "")
   end
   if r.kind == "program" then
@@ -338,7 +338,8 @@ function B.details(it)
     { "bye", "Needle is stopping it" } } do add(d, l[1], "code"); add(d, l[2], "dim") end
   add(d, "")
   add(d, "Its environment has NEEDLE=1, NEEDLE_EXTENSION=<name>, NEEDLE_PROTOCOL=1, and it runs inside its own folder. To run it in one of Mask's cages, make the run line start the cage: run: mask run <cage> -- python3 main.py", "dim")
-  add(d, "A program that ends with exit code 0 is \"stopped\"; any other code is \"failed\", with its last error line as the reason.", "dim")
+  add(d, "A program that ends with exit code 0, or says bye, is \"stopped\"; any other code is \"failed\", with its last error line as the reason. Its commands and hooks go with it.", "dim")
+  add(d, "Without power: full, a program can't use the lua call, and while its calls run it can't change files in Needle's or any extension's folder. That's a fence, not a wall: only a cage is a wall.", "dim")
   add(d, "Lua extensions can give programs new calls: needle.bridge.add(name, about, function(rec, …) return answers end)", "dim")
   return d
 end

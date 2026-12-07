@@ -7,7 +7,7 @@ CC      ?= cc
 PREFIX  ?= $(HOME)/.local
 CFLAGS  ?= -O2 -g
 CFLAGS  += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
-           -Isrc -Ivendor -Ivendor/lua -DLUA_USE_LINUX $(shell pkg-config --cflags sdl3 glesv2)
+           -Isrc -Ivendor -Ivendor/lua -DLUA_USE_LINUX -DLUA_IDSIZE=512 $(shell pkg-config --cflags sdl3 glesv2)
 LDLIBS  += $(shell pkg-config --libs sdl3 glesv2) -lm -ldl
 
 SRC     := $(wildcard src/*.c)
@@ -17,8 +17,9 @@ LUA_OBJ := $(LUA_SRC:.c=.o)
 all: needle
 
 # Lua is compiled once into .o files (it never changes); Needle's own C every time
-vendor/lua/%.o: vendor/lua/%.c
-	$(CC) -O2 -std=gnu99 -DLUA_USE_LINUX -w -c $< -o $@
+# LUA_IDSIZE=512: error messages keep a long file path whole (so "Enter opens it at the line" works anywhere)
+vendor/lua/%.o: vendor/lua/%.c Makefile
+	$(CC) -O2 -std=gnu99 -DLUA_USE_LINUX -DLUA_IDSIZE=512 -w -c $< -o $@
 
 needle: $(SRC) src/needle.h $(LUA_OBJ)
 	$(CC) $(CFLAGS) -o $@ $(SRC) $(LUA_OBJ) $(LDLIBS)

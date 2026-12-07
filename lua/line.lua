@@ -21,9 +21,12 @@ function needle.say(words, seconds)
   nc.redraw()
 end
 
+-- asking while already asking: the first question is cancelled (its cancel runs), never silently dropped
 function needle.ask(q)
   q.text = q.text or ""
+  local before = needle.line.asking
   needle.line.asking = q
+  if before and before.cancel then touch.guard(touch.owner, before.cancel, before.text) end
   nc.redraw()
 end
 

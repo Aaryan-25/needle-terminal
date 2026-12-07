@@ -25,10 +25,11 @@ touch.action("open", "Opens a file on the page.", function(path)
   for _, d in ipairs(needle.docs) do                   -- already open: just show it
     if d.path == path then needle.show(d) return d end
   end
-  local doc = Doc.open(path)
+  local doc, why = Doc.open(path)
+  if not doc then needle.say("Can't open: " .. tostring(why), 6) return nil, why end
   needle.show(doc)
   return doc
-end, { args = "path", answer = "the document" })
+end, { args = "path", answer = "the document, or nil + why" })
 function needle.open(path) return touch.call("open", path) end
 
 touch.action("drop", "A file was dropped on the window: opens it.", function(path) needle.open(path) end, { args = "path" })
@@ -91,9 +92,16 @@ touch.action("quit", "Closes Needle (asks first if something isn't saved).", fun
       a = a:lower()
       if a == "y" or a == "yes" then nc.quit()
       elseif a == "s" then
-        local left = 0
-        for _, d in ipairs(needle.docs) do if d:modified() and d.path then d:save() elseif d:modified() then left = left + 1 end end
-        if left == 0 then nc.quit() else needle.say(left .. " page(s) have no file name: save them first") end
+        local unnamed, failed = 0, {}
+        for _, d in ipairs(needle.docs) do
+          if d:modified() and d.path then
+            local ok, why = d:save()
+            if not ok then failed[#failed + 1] = d:name() .. " (" .. tostring(why) .. ")" end
+          elseif d:modified() then unnamed = unnamed + 1 end
+        end
+        if #failed > 0 then needle.say("Not quitting: couldn't save " .. table.concat(failed, ", "), 10)
+        elseif unnamed > 0 then needle.say(unnamed .. " page(s) have no file name: save them first", 8)
+        else nc.quit() end
       end
     end }
 end)
