@@ -74,7 +74,10 @@ function E.details(r)
 
   add(d, "WHAT IT IS", "head")
   if r.kind == "lua" then add(d, "Lua, running inside Needle: " .. (r.run or "init.lua"))
-  else add(d, "a program, talking through the bridge: " .. tostring(r.run)) end
+  else
+    local k = needle.extensions.kinds[r.kind]
+    add(d, "kind " .. tostring(r.kind or "unknown") .. " (given by " .. (k and k.owner or "nobody right now") .. "): " .. tostring(r.run))
+  end
   add(d, "from: " .. r.origin .. (r.replaces and " (replaces the one that comes with Needle)" or ""))
   add(d, "folder: " .. r.dir, "dim")
   if r.version or r.author then add(d, "version " .. (r.version or "?") .. (r.author and (" · by " .. r.author) or ""), "dim") end
@@ -83,6 +86,9 @@ function E.details(r)
   if r.load_ms then add(d, "loaded in " .. r.load_ms .. " ms at " .. when(r.loaded_at), "dim") end
   add(d, "")
 
+  for kname, k in pairs(needle.extensions.kinds) do
+    if k.owner == r.name then add(d, "GIVES THE KIND \"" .. kname .. "\"", "head"); add(d, k.about); add(d, "") end
+  end
   add(d, "WHAT IT NEEDS", "head")
   if #r.needs == 0 then add(d, "nothing but Needle", "dim") end
   for _, n in ipairs(r.needs) do
@@ -297,9 +303,10 @@ function B.items()
   local out = { { kind = "guide" } }
   for _, r in ipairs(needle.extensions.list) do if r.kind == "program" then out[#out + 1] = { kind = "program", rec = r } end end
   local names = {}
-  for n in pairs(needle.bridge.calls) do names[#names + 1] = n end
+  local calls = needle.bridge and needle.bridge.calls or {}   -- (the bridge is an extension: it may be off)
+  for n in pairs(calls) do names[#names + 1] = n end
   table.sort(names)
-  for _, n in ipairs(names) do out[#out + 1] = { kind = "call", call = needle.bridge.calls[n] } end
+  for _, n in ipairs(names) do out[#out + 1] = { kind = "call", call = calls[n] } end
   return out
 end
 function B.label(it)
@@ -330,6 +337,7 @@ function B.details(it)
     return d
   end
   add(d, "The bridge", "title")
+  if not needle.bridge then add(d, "The bridge extension is off, so program extensions wait. Turn it on in EXTENSIONS.", "bad"); add(d, "") end
   add(d, "A program extension is any program. Needle starts it (the `run:` line of its extension.txt), and from then on they send each other lines of text: what Needle says arrives on the program's input, what the program prints goes to Needle. One message per line; the words in a message are separated by TABs. Inside a word, write a tab as \\t, a line break as \\n and a backslash as \\\\.")
   add(d, "What it prints on its error output goes to the JOURNAL, so print debugging just works.", "dim")
   add(d, "")

@@ -87,15 +87,3 @@ void canvas_picture(const uint32_t *src, int sw, int sh, int x, int y, int w, in
         for (int i = i0; i < i1; i++) drow[x + i] = mix(drow[x + i], srow[(int64_t) i * sw / w], 255);
     }
 }
-
-/* save what's on the canvas as a PPM picture (any image viewer opens it); used by tests */
-bool canvas_save_ppm(const char *path) {
-    FILE *f = fopen(path, "wb");
-    if (!f) return false;
-    fprintf(f, "P6\n%d %d\n255\n", CV.w, CV.h);
-    for (int i = 0; i < CV.w * CV.h; i++) {
-        unsigned char rgb[3] = { CV.px[i] & 255, CV.px[i] >> 8 & 255, CV.px[i] >> 16 & 255 };
-        fwrite(rgb, 1, 3, f);
-    }
-    return fclose(f) == 0;
-}

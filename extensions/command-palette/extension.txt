@@ -1,0 +1,6 @@
+name: command-palette
+about: Ctrl+Shift+P: run any command by its name (Tab takes the first that matches).
+kind: lua
+run: init.lua
+version: 1
+author: Needle

@@ -113,17 +113,7 @@ function DocView:mouse(kind, x, y, button, clicks)
   if button and button ~= 1 then return end
   if kind == "down" then
     local l, c = self:spot(x, y)
-    if clicks == 2 then                                -- double click: the word around that spot
-      local s = self.doc.lines[l]
-      local a = c
-      while a > 1 and s:sub(a - 1, a - 1):match("[%w_\128-\255]") do a = a - 1 end
-      local _, e = s:find("^[%w_\128-\255]*", c)
-      self.doc:set_cursor(l, a); self.doc:set_cursor(l, (e or c - 1) + 1, true)
-    elseif clicks >= 3 then                            -- triple: the line
-      self.doc:set_cursor(l, 1); self.doc:set_cursor(l, #self.doc.lines[l] + 1, true)
-    else
-      self.doc:set_cursor(l, c, nc.held().shift)
-    end
+    self.doc:set_cursor(l, c, nc.held().shift)
     self.dragging = true
   elseif kind == "move" and self.dragging then
     local l, c = self:spot(x, y)
@@ -135,7 +125,6 @@ function DocView:mouse(kind, x, y, button, clicks)
   nc.redraw()
 end
 
--- touchpads send small steps (0.1, 0.25 …): they're added up, so scrolling up and down feel the same
 function DocView:wheel(dx, dy)
   self.wheel_y = (self.wheel_y or 0) + dy * 3
   local lines = self.wheel_y >= 0 and math.floor(self.wheel_y) or math.ceil(self.wheel_y)
@@ -146,33 +135,36 @@ function DocView:wheel(dx, dy)
 end
 
 -- ------------------------------------------------------------------ the notepad's commands and keys
+-- DocView.command(name, about, "key key …", fn(view, doc, …)): a command for the page with keys. It only runs
+-- when a page has the keyboard (not while asking or with the menu open), and keeps the cursor in sight after.
 local function page() return needle.focus and needle.focus.doc and needle.focus end
 local function on_page() return page() ~= nil and not needle.views.top() and not needle.line.asking end
-local function cmd(name, about, keys, fn)
+function DocView.command(name, about, keys, fn)
   needle.command(name, about, function(...)
     local v = page()
     fn(v, v.doc, ...)
     v:show_cursor()
     nc.redraw()
   end, on_page)
-  for k in keys:gmatch("[^ ]+") do needle.key(k, name) end
+  for k in (keys or ""):gmatch("[^ ]+") do needle.key(k, name) end
 end
+local cmd = DocView.command
 
-for _, m in ipairs { { "left", "left" }, { "right", "right" }, { "up", "up" }, { "down", "down" }, { "home", "home" },
-                     { "end", "end" }, { "word-left", "ctrl+left" }, { "word-right", "ctrl+right" },
-                     { "start", "ctrl+home" }, { "end-of-doc", "ctrl+end" } } do
-  local how, key = m[1], m[2]
+-- moves, and the same with Shift to select (an extension adds its own the same way: see word-editing)
+function DocView.move_commands(how, key)
   cmd("move:" .. how, "Moves the cursor (" .. how .. ").", key, function(v, d) d:move(how, false) end)
   cmd("select:" .. how, "Selects while moving (" .. how .. ").", key:gsub("^ctrl%+", "ctrl+shift+"):gsub("^(%a+)$", "shift+%1"),
       function(v, d) d:move(how, true) end)
 end
+for _, m in ipairs { { "left", "left" }, { "right", "right" }, { "up", "up" }, { "down", "down" }, { "home", "home" },
+                     { "end", "end" }, { "start", "ctrl+home" }, { "end-of-doc", "ctrl+end" } } do
+  DocView.move_commands(m[1], m[2])
+end
 cmd("move:page-up", "One screen up.", "pageup", function(v, d) d:move("page-up", false, v:rows()); v.top = math.max(1, v.top - v:rows()) end)
 cmd("move:page-down", "One screen down.", "pagedown", function(v, d) d:move("page-down", false, v:rows()); v.top = math.min(#d.lines, v.top + v:rows()) end)
 cmd("select:all", "Selects everything.", "ctrl+a", function(v, d) d:select_all() end)
-cmd("delete:back", "Deletes the letter before the cursor (or the selection).", "backspace shift+backspace", function(v, d) d:delete("back") end)
-cmd("delete:forward", "Deletes the letter after the cursor (or the selection).", "delete", function(v, d) d:delete("forward") end)
-cmd("delete:word-back", "Deletes the word before the cursor.", "ctrl+backspace", function(v, d) d:delete("word-back") end)
-cmd("delete:word-forward", "Deletes the word after the cursor.", "ctrl+delete", function(v, d) d:delete("word-forward") end)
+cmd("delete:back", "Deletes the letter before the cursor (or the selection).", "backspace shift+backspace", function(v, d) d:delete("left") end)
+cmd("delete:forward", "Deletes the letter after the cursor (or the selection).", "delete", function(v, d) d:delete("right") end)
 cmd("newline", "Starts a new line.", "return keypad-enter shift+return", function(v, d) d:insert("\n") end)
 cmd("tab", "Types a tab.", "tab", function(v, d) d:insert("\t") end)
 cmd("undo", "Undoes the last change.", "ctrl+z", function(v, d) if not d:undo() then needle.say("Nothing to undo") end end)
@@ -180,7 +172,7 @@ cmd("redo", "Does again what was undone.", "ctrl+y ctrl+shift+z", function(v, d)
 cmd("copy", "Copies the selection.", "ctrl+c", function(v, d) local t = d:selected_text(); if t ~= "" then nc.clipboard(t) end end)
 cmd("cut", "Cuts the selection.", "ctrl+x", function(v, d)
   local t = d:selected_text()
-  if t ~= "" then nc.clipboard(t); d:delete("back") end
+  if t ~= "" then nc.clipboard(t); d:delete("left") end
 end)
 cmd("paste", "Pastes.", "ctrl+v shift+insert", function(v, d) local t = nc.clipboard():gsub("\r\n", "\n"); if t ~= "" then d:insert(t) end end)
 

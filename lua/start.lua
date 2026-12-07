@@ -12,7 +12,6 @@
 --   docview.lua    needle.DocView, needle.main: the page, and the notepad's keys
 --   line.lua       needle.line, needle.say(words), needle.ask{…}
 --   basics.lua     needle.open(path), needle.show(doc): new, open, save, quit, run any command
---   bridge.lua     needle.bridge: programs in any language as extensions
 --   extensions.lua needle.extensions: finding, loading, turning on and off
 -- then loads the extensions, opens the files from the command line, and sends the signal "start".
 --
@@ -60,7 +59,6 @@ needle.main = needle.DocView:new()
 needle.focus = needle.main
 needle.line = (require "line"):new()
 require "basics"
-needle.bridge = require "bridge"
 needle.sandbox = require "sandbox"
 needle.extensions = require "extensions"
 
@@ -105,7 +103,6 @@ function needle_event(kind, a, b, c, d, ...)
   elseif kind == "quit" then touch.call("quit")
   elseif kind == "bye" then
     touch.emit("bye")
-    for rec in pairs(needle.bridge.running) do needle.bridge.stop(rec) end
     return
   end
   nc.redraw()

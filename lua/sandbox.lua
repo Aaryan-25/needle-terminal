@@ -120,7 +120,6 @@ function sandbox.world(rec)
     picture = only_inside(nc.picture, "nc.picture"), real_path = only_inside(nc.real_path, "nc.real_path"),
     make_folder = function(path) if not allowed(path) then return false end return nc.make_folder(path) end,
     set_mode = function(path, mode) if not allowed(path) then return false end return nc.set_mode(path, mode) end,
-    save_picture = function(path) if not allowed(path) then return false end return nc.save_picture(path) end,
   }, "nc")
   local views = needle.views
   env.needle = read_only(needle, {

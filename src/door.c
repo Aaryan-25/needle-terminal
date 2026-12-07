@@ -83,8 +83,6 @@ static int l_from_base64(lua_State *L) {
     luaL_pushresult(&b);
     return 1;
 }
-/* nc.save_picture(path): the canvas as a PPM file */
-static int l_save_picture(lua_State *L) { lua_pushboolean(L, canvas_save_ppm(luaL_checkstring(L, 1))); return 1; }
 
 /* ------------------------------------------------------------------ fonts: nc.font(path, size) → font */
 static Font **check_font(lua_State *L) { return luaL_checkudata(L, 1, "needle.font"); }
@@ -486,7 +484,7 @@ void door_open(lua_State *L) {
         {"alive", l_program_alive}, {"close_input", l_program_close_input}, {"kill", l_program_kill}, {"close", l_program_close},
         {NULL, NULL} }, l_program_gc);
     luaL_newlib(L, ((luaL_Reg[]){
-        {"rect", l_rect}, {"clip", l_clip}, {"size", l_size}, {"save_picture", l_save_picture},
+        {"rect", l_rect}, {"clip", l_clip}, {"size", l_size},
         {"font", l_font}, {"picture", l_picture}, {"picture_from_pixels", l_picture_from_pixels}, {"pixels", l_pixels}, {"from_base64", l_from_base64},
         {"redraw", l_redraw}, {"frames", l_frames}, {"quit", l_quit}, {"title", l_title}, {"fullscreen", l_fullscreen}, {"window_size", l_window_size},
         {"pointer", l_pointer}, {"time", l_time}, {"held", l_held}, {"sleep", l_sleep}, {"clipboard", l_clipboard},

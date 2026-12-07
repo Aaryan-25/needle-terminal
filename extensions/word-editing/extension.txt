@@ -1,0 +1,6 @@
+name: word-editing
+about: Words: Ctrl+←/→ (with Shift to select), Ctrl+Backspace/Delete, double click a word, triple click a line, and Home going to the first word before the line's start.
+kind: lua
+run: init.lua
+version: 1
+author: Needle

@@ -228,10 +228,11 @@ end
 
 -- ------------------------------------------------------------------ hooks: the last key, reload on save, warn at start
 needle.on("key", function(keys) menu.last_key = keys end)
+needle.after("status", function(s) if s then s.right[#s.right + 1] = "Ctrl+E extensions" end end)
 
 needle.after("doc.save", function(ok, doc)
   if not ok or not ext.get("reload_on_save") or not doc.path then return end
-  if needle.bridge.calling then return end           -- saved by a program extension: never reloads code
+  if needle.bridge and needle.bridge.calling then return end   -- saved by a program extension: never reloads code
   for _, r in ipairs(needle.extensions.list) do
     -- (never while it's loading, nor for a save it made itself: that would reload it forever)
     if r.name ~= ext.name and r.status ~= "off" and r.status ~= "loading" and needle.touch.caller ~= r.name

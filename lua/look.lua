@@ -10,7 +10,6 @@ local touch = require "touch"
 local look = {}
 
 settings.define("look.font", "", "A TTF file to write with. Empty: fonts/needle.ttf, else your system's monospace font.")
-settings.define("look.fallback_fonts", "", "TTF files for letters the font lacks (other scripts, symbols), separated by commas.")
 settings.define("look.font_size", 17, "How big the letters are, in pixels.")
 settings.define("look.background", "#000000", "The paper.")
 settings.define("look.text", "#ffffff", "The letters.")
@@ -54,11 +53,6 @@ function look.apply()
   local ok, font, file = pcall(find_font)
   if not ok then error(font, 0) end
   look.font, look.font_file = font, file
-  local last = look.font                               -- a chain: font → first fallback → second …
-  for path in tostring(settings.get("look.fallback_fonts") or ""):gmatch("[^,]+") do
-    local f = nc.font(path:match("^%s*(.-)%s*$"), look.size)
-    if f then last:fallback(f); last = f end
-  end
   for _, k in ipairs { "background", "text", "dim", "selection", "cursor", "line_background", "tab_width" } do
     look[k] = settings.get("look." .. k)
   end

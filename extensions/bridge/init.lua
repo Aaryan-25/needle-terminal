@@ -1,4 +1,8 @@
--- bridge.lua: the pipe. Lets a program written in anything (Python, shell, C, Rust, a program in one of
+-- The bridge: an extension that gives Needle the kind "program". It lets a program written in anything
+-- (Python, shell, C, Rust, a program in one of Mask's cages …) be a Needle extension: Needle starts it and they
+-- send each other lines of text. (Turn the bridge off and every program extension waits until it's back.)
+--
+-- Originally the pipe. Lets a program written in anything (Python, shell, C, Rust, a program in one of
 -- Mask's cages …) be a Needle extension. Needle starts it and they send each other lines of text.
 --
 -- A line is words separated by TABs. Inside a word, a real tab is written \t, a line break \n, a backslash \\.
@@ -33,10 +37,8 @@
 -- Lua extensions can add more: needle.bridge.add(name, about, fn [, needs_full_power]).
 -- Calls that need `power: full` in extension.txt: lua (run any Lua inside Needle).
 
-local touch = require "touch"
-local journal = require "journal"
-local settings = require "settings"
-local commands = require "commands"
+local ext = ...
+local touch, journal, settings, commands = needle.touch, needle.journal, needle.settings, needle.commands
 
 local bridge = { calls = {}, running = {}, PROTOCOL = 1 }
 
@@ -441,4 +443,16 @@ touch.on("tick", function()
   end
 end)
 
-return bridge
+-- ------------------------------------------------------------------ giving Needle the kind "program"
+needle.extensions.give_kind("program", {
+  about = "a program in any language, started with `run:` and talking through the bridge",
+  start = function(rec) return bridge.start(rec) end,
+  stop = function(rec) bridge.stop(rec) end,
+})
+touch.on("extension.off", function(rec) bridge.remove_owner(rec.name) end)   -- calls a Lua extension gave programs
+touch.on("bye", function() for rec in pairs(bridge.running) do bridge.stop(rec) end end)
+needle.bridge = bridge
+ext.cleanup(function()
+  for rec in pairs(bridge.running) do bridge.stop(rec, "the bridge was turned off") end
+  needle.bridge = nil
+end)

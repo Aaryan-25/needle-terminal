@@ -6,8 +6,13 @@ how a letter is typed, what a key does, how a line is drawn, where the panels go
 like through the glass. Extensions can be Lua (running inside Needle) or **any program in any language**
 (talking to Needle through the bridge: it can stop or replace touch points, make its own, and draw panels).
 
-It comes with one extension: **the extension menu** (Ctrl+E). It shows every extension, what it needs, what failed
-and exactly where, what's happening, every touch point and who uses it, and makes new extensions from templates.
+It comes with a few extensions, made the same way as yours and turned off the same way:
+- **menu** (Ctrl+E): every extension, what it needs, what failed and exactly where, what's happening, every touch
+  point and who uses it; makes new extensions from templates
+- **bridge**: lets programs in any language be extensions
+- **word-editing**, **command-palette** (Ctrl+Shift+P), **position** (line and column)
+
+`needle --safe` starts with none of them: the bare notepad.
 
 ## Build and run (Linux)
 You need a C compiler, `make`, `pkg-config`, **SDL3** and the **OpenGL ES 3** headers. Lua 5.4 comes with it
@@ -39,10 +44,11 @@ as a screen works (HDMI, DSI, most SPI screens): set `NEEDLE_SIZE` and a smaller
 that isn't a screen to Linux (a small I2C OLED) needs an extension that sends `nc.pixels` to it.
 
 ## Keys
-Ctrl+N new · Ctrl+O open (Tab completes) · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+Q quit ·
-Ctrl+Z / Ctrl+Y undo / redo · Ctrl+A/C/X/V · Ctrl+←/→ by word · Shift+arrows select · Ctrl+Backspace delete a word ·
-**Ctrl+Shift+P** run any command by its name · **Ctrl+E** the extension menu.
-The mouse: click, drag to select, double click a word, triple click a line, the wheel scrolls.
+The bare notepad: Ctrl+N new · Ctrl+O open (Tab completes) · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+Q quit ·
+Ctrl+Z / Ctrl+Y undo / redo · Ctrl+A/C/X/V · arrows, Home, End, Page Up/Down (Shift selects) · Ctrl+Home/End ·
+the mouse: click, drag to select, the wheel scrolls.
+From the extensions that come with it: **Ctrl+E** the extension menu · **Ctrl+Shift+P** any command by its name ·
+Ctrl+←/→ by word · Ctrl+Backspace/Delete a word · double click a word, triple click a line.
 
 ## Making an extension
 Ctrl+E → **5 MAKE ONE** → Enter → a name. Needle makes it in `~/.config/needle/extensions/NAME/`, turns it on and
@@ -83,10 +89,14 @@ lua/                 Needle itself, in Lua: everything an extension can change
 ├── docview.lua      the page: drawing a document, and the notepad's keys
 ├── line.lua         the bottom line: say, ask, the status
 ├── basics.lua       new, open, save, quit, run any command
-├── bridge.lua       programs in any language as extensions (the line protocol, asks, program panels)
 ├── extensions.lua   finding, ordering, loading, turning on/off, reloading; every record the menu shows
 └── testing.lua      what `needle --test` gives a test
-extensions/menu/     the extension menu: an ordinary extension (init.lua, tabs.lua, make.lua, templates/)
+extensions/          what comes with Needle, each an ordinary extension:
+├── menu/            the extension menu (init.lua, tabs.lua, make.lua, templates/)
+├── bridge/          programs in any language as extensions (the line protocol, asks, program panels)
+├── word-editing/    moving and deleting by words, double and triple click
+├── command-palette/ Ctrl+Shift+P
+└── position/        line and column on the bottom line
 docs/EXTENSIONS.md   the guide
 tests/               `make test`: the notepad, the extension system, the bridge, the glass, shaping, every bug
                      the audit found (tests/programs/: the program extensions the tests use)
@@ -104,7 +114,7 @@ what Needle can't see).
 | panels, where views go | `needle.dock`, touch point `layout` (`views.lua`) |
 | the whole screen's look (a CRT) | `needle.glass`, a layer of the glass (`glass.c`) |
 | how extensions load, fail, turn off | `lua/extensions.lua` |
-| what a program extension can say | `lua/bridge.lua` |
+| what a program extension can say | `extensions/bridge/init.lua` |
 | a new C function for Lua | `src/door.c` |
 
 ## Your files

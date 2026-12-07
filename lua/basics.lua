@@ -1,8 +1,8 @@
--- basics.lua: opening, saving, new pages, quitting, and running any command by its name.
+-- basics.lua: opening, saving, new pages, quitting.
 --
 --   needle.open(path)    open a file on the page (touch point "open")
 --   needle.show(doc)     put a document on the page
--- Keys: Ctrl+N new · Ctrl+O open · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+Q quit · Ctrl+Shift+P any command
+-- Keys: Ctrl+N new · Ctrl+O open · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+Q quit
 
 local touch = require "touch"
 local Doc = require "doc"
@@ -107,16 +107,5 @@ touch.action("quit", "Closes Needle (asks first if something isn't saved).", fun
 end)
 needle.command("quit", "Closes Needle.", function() touch.call("quit") end, free)
 
--- run any command by its name
-needle.command("run-command", "Runs any command by its name.", function()
-  needle.ask { label = "Command: ", suggest = function(t)
-    local out = {}
-    for _, n in ipairs(needle.commands.names()) do
-      if n:find(t, 1, true) and n ~= "run-command" and not n:match("^ask:") then out[#out + 1] = n end
-    end
-    return out
-  end, done = function(name) if name ~= "" then needle.run(name) end end }
-end, free)
-
 needle.key("ctrl+n", "new"); needle.key("ctrl+o", "open"); needle.key("ctrl+s", "save")
-needle.key("ctrl+shift+s", "save-as"); needle.key("ctrl+q", "quit"); needle.key("ctrl+shift+p", "run-command")
+needle.key("ctrl+shift+s", "save-as"); needle.key("ctrl+q", "quit")

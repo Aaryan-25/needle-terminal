@@ -36,7 +36,6 @@ void canvas_clip(int x, int y, int w, int h);    /* w < 0: no clip */
 void canvas_rect(int x, int y, int w, int h, uint32_t color);
 void canvas_blend(int x, int y, uint32_t color, int alpha);   /* one pixel, alpha 0..255 on top of the colour's own */
 void canvas_picture(const uint32_t *src, int sw, int sh, int x, int y, int w, int h);  /* scaled */
-bool canvas_save_ppm(const char *path);
 
 /* ---------------------------------------------------------------- letters (letters.c) */
 typedef struct Font Font;

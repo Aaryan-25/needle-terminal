@@ -1,0 +1,7 @@
+# The bridge: what lets programs in any language be extensions (kind: program). An extension like any other.
+name: bridge
+about: Lets a program in any language (Python, shell, C …) be an extension: Needle starts it and they talk in lines of text. Gives the kind "program".
+kind: lua
+run: init.lua
+version: 1
+author: Needle

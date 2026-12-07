@@ -32,11 +32,7 @@ end
 
 touch.action("status", "The words on the bottom line when nothing is said or asked.", function(doc)
   local s = { left = {}, right = {} }
-  if doc then
-    s.left[1] = doc:name() .. (doc:modified() and "  •" or "")
-    s.right[1] = "line " .. doc.l .. ", col " .. ((utf8.len(doc.lines[doc.l], 1, doc.c - 1)) or doc.c - 1) + 1
-  end
-  s.right[#s.right + 1] = "Ctrl+E extensions"
+  if doc then s.left[1] = doc:name() .. (doc:modified() and "  •" or "") end
   return s
 end, { args = "doc (the page's document, if any)", answer = "{ left = {…}, right = {…} }" })
 

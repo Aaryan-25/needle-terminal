@@ -3,6 +3,7 @@
 --   test.check(ok, "what")       one check              test.wait(seconds [, until_fn])  let time pass (programs run)
 --   test.click(x, y [, clicks])  click                  test.draw()                draw once (to catch drawing errors)
 --   test.extension(name)         its record             test.journal_has(words)    did the journal say it?
+--   test.save_picture(path)      the screen as a PPM picture (any image viewer opens it)
 -- The test ends by itself when the file ends; Needle quits with 1 if anything failed.
 
 test = { passed = 0, failed = 0, name = TEST_FILE:match("[^/]+$") }
@@ -28,6 +29,13 @@ function test.wait(seconds, until_fn)
     nc.sleep(0.01)
   end
   return until_fn == nil
+end
+function test.save_picture(path)
+  local w, h, px = nc.pixels()
+  local f = assert(io.open(path, "wb"))
+  f:write("P6\n", w, " ", h, "\n255\n")
+  f:write((px:gsub("(...).", "%1")))                    -- R G B A → R G B
+  f:close()
 end
 function test.extension(name) return needle.extensions.by_name[name] end
 function test.journal_has(words)

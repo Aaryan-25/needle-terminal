@@ -21,14 +21,22 @@ There are two kinds:
 - **lua**: Needle runs `init.lua` inside itself. It can do *anything* Needle's own code does: change any touch
   point, draw anything, read and write any file, start programs. The fastest kind, and the one with no walls:
   a Lua extension is code you trust, like any program you run.
-- **program**: Needle starts any program and talks to it with lines of text, through the **bridge**. Write it in
+- **program**: Needle starts any program and talks to it with lines of text, through the **bridge** (an
+  extension that gives this kind; any extension can give a kind of its own with `needle.extensions.give_kind`). Write it in
   Python, shell, C, Rust, anything. It can live in one of Mask's cages. Slower to talk to, and separate. It can do
   nearly all a Lua extension can: hear any touch point, stop or replace one (Needle asks it and waits a moment
   for the answer), make touch points of its own, add commands and keys, and draw its own panels. What it can't
   do is reach inside Needle directly: everything goes through the bridge's messages.
 
-The extensions that come with Needle live in Needle's own `extensions/` folder, made the same way. One of yours
-with the same name replaces it.
+The extensions that come with Needle live in Needle's own `extensions/` folder, made the same way, and can be
+turned off like any other (`needle --safe` starts with none of them: the bare notepad). One of yours with the
+same name replaces it. They are:
+
+- **menu**: the extension menu (Ctrl+E)
+- **bridge**: gives the kind `program` (without it, program extensions wait)
+- **word-editing**: Ctrl+←/→, Ctrl+Backspace/Delete, double and triple click, Home to the first word
+- **command-palette**: Ctrl+Shift+P runs any command by its name
+- **position**: line and column on the bottom line (a `power: limited` extension: a small example of one)
 
 ## Your first extension in five minutes
 
@@ -74,7 +82,8 @@ When Needle starts, this is the order of everything:
 3. They're put in order: everything an extension **needs** comes before it. Needs that go round in a circle fail.
 4. One by one, each is either:
    - **off**: its name is in `~/.config/needle/extensions-off.txt` (or Needle runs as `needle --safe`)
-   - **waiting**: something it needs isn't installed or isn't on
+   - **waiting**: something it needs isn't installed or isn't on, or nobody gives its kind yet (a program
+     extension waits for the bridge; it starts the moment its giver loads)
    - **failed**: extension.txt is missing something, or the code has a mistake, or it errors while loading.
      Everything it made before failing is taken away again, so nothing half-made stays behind
    - **on**: its code ran to the end (a Lua extension), or its program started (a program extension)
@@ -133,7 +142,8 @@ needle.emit("hello.done")
   undo, redo}`
 - the page: `page.draw_line`, `page.draw_cursor`, `page.margin`, `page.draw_margin`, `page.shown`, `open`, `drop`
 - the screen: `draw`, `layout`, `draw.line`, `mouse`, `wheel`, `touch` (fingers), `resized`, `status`
-- Needle itself: `start`, `tick`, `focus`, `quit`, `bye`, `setting.changed`, `extension.loaded`
+- Needle itself: `start`, `tick`, `focus`, `quit`, `bye`, `setting.changed`, `extension.loaded`, `extension.off`,
+  `file.changed`
 
 ## The needle table
 
@@ -147,12 +157,16 @@ commands    needle.command(name, about, fn [, when])           needle.key("ctrl+
 saying      needle.say(words [, seconds])                      needle.ask{label=, text=, done=fn, suggest=fn, cancel=fn}
 settings    needle.setting(name)  needle.set(name, value)      needle.settings.define(name, default, about)
 documents   needle.main.doc (the page's document)             needle.open(path)   needle.show(doc)   needle.docs
+            needle.Doc.moves[name] = function(doc, n) return l, c end   (a new way to move: doc:move(name))
+            needle.DocView.command(name, about, "keys", fn(view, doc))   (a page command, with its keys)
+            needle.DocView.move_commands(move, "key")   (move:NAME and select:NAME, Shift selects)
             doc.lines, doc.l, doc.c (the cursor), doc:insert(t), doc:remove(l1,c1,l2,c2), doc:selection(),
             doc:selected_text(), doc:set_cursor(l,c[,select]), doc:move("word-right"), doc:undo(), doc:save()
 screen      needle.View:extend()  needle.overlay(v)  needle.close_overlay(v)  needle.focus  needle.views.focus(v)
             needle.look.font  needle.look.text / background / dim / selection / cursor
 the rest    needle.journal.add(kind, who, text)   needle.extensions (list, by_name, turn_on/off, reload)
-            needle.bridge.add(name, about, fn)    needle.wake_in(seconds)   needle.menu (the extension menu)
+            needle.bridge.add(name, about, fn)  (while the bridge is on)   needle.wake_in(seconds)   needle.menu
+            needle.extensions.give_kind(name, {start = fn(rec) → true | false, why;  stop = fn(rec);  about = "…"})
             needle.animate(true/false)  (draw every frame while you move something; off by itself when you're off)
 time        needle.later(seconds, fn) → t   needle.every(seconds, fn) → t   t:stop()
 files       needle.watch(path) → w | nil, why  → the signal "file.changed" (path, changed|made|gone|moved)  w:stop()
@@ -181,7 +195,7 @@ Plain Lua works too: `io` (files), `os`, `string`, `table`, `require` (your own 
 
 ```
 drawing     nc.rect(x, y, w, h, "#rrggbb[aa]")   nc.clip(x, y, w, h) / nc.clip()   nc.size() → w, h
-            nc.redraw()   nc.save_picture(path)   (to draw every frame, use needle.animate(true))
+            nc.redraw()   (to draw every frame, use needle.animate(true))
             nc.pixels([x, y, w, h]) → w, h, bytes   what's on the screen so far, R G B A per pixel, row by row:
             send it to another screen (a tiny OLED), record it, or look at it
 letters     nc.font(path, size) → font:text(words, x, y, colour) → x   font:width(words)   font:height()

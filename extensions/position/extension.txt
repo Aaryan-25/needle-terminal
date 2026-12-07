@@ -1,0 +1,7 @@
+name: position
+about: Shows the cursor's line and column on the bottom line.
+kind: lua
+run: init.lua
+power: limited
+version: 1
+author: Needle

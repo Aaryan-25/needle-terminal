@@ -175,49 +175,51 @@ end, { args = "doc, l1, c1, l2, c2", answer = "the words removed" })
 function Doc:insert(text) return touch.call("doc.insert", self, text) end
 function Doc:remove(l1, c1, l2, c2) return touch.call("doc.remove", self, l1, c1, l2, c2) end
 
--- delete one letter (or the selection): "back" (Backspace) or "forward" (Delete); "word-back", "word-forward"
-function Doc:delete(how)
+-- delete the selection, or from the cursor to where a move would go: "left" (Backspace), "right" (Delete),
+-- or any move in Doc.moves ("word-left" when an extension gives it)
+function Doc:delete(toward)
   local l1, c1, l2, c2 = self:selection()
   if l1 then return self:remove(l1, c1, l2, c2) end
-  local ml, mc = self:where(how:match("back") and (how:match("word") and "word-left" or "left")
-                                               or (how:match("word") and "word-right" or "right"))
+  local ml, mc = self:where(toward)
   local a, b, x, y = self.l, self.c, ml, mc
   if x < a or (x == a and y < b) then a, b, x, y = x, y, a, b end
   return self:remove(a, b, x, y)
 end
 
 -- ------------------------------------------------------------------ moving the cursor
--- where(how) → l, c   without moving. how: left right up down home end word-left word-right start end-of-doc
--- page-up page-down (with a number of lines: where("page-down", 30))
-function Doc:where(how, n)
-  local l, c, s = self.l, self.c, self.lines[self.l]
-  if how == "left" then
-    if c > 1 then return l, Doc.left_of(s, c) elseif l > 1 then return l - 1, #self.lines[l - 1] + 1 end
-  elseif how == "right" then
-    if c <= #s then return l, Doc.right_of(s, c) elseif l < #self.lines then return l + 1, 1 end
-  elseif how == "home" then
-    local indent = #(s:match("^%s*"))                  -- first to the words, then to the very start
-    return l, (c == indent + 1) and 1 or indent + 1
-  elseif how == "end" then return l, #s + 1
-  elseif how == "start" then return 1, 1
-  elseif how == "end-of-doc" then return #self.lines, #self.lines[#self.lines] + 1
-  elseif how == "up" or how == "down" or how == "page-up" or how == "page-down" then
-    local step = (how == "up" or how == "down") and 1 or (n or 20)
-    local nl = math.max(1, math.min(#self.lines, l + ((how == "up" or how == "page-up") and -step or step)))
-    self.want = self.want or letters_before(s, c)      -- keep the column while going up and down
-    local target = self.lines[nl]
-    return nl, byte_of_letter(target, math.min(self.want, utf8.len(target) or #target))
-  elseif how == "word-left" then
-    if c == 1 then return self:where("left") end
-    local before = s:sub(1, c - 1)
-    local at = before:find("[%w_\128-\255]*[^%w_\128-\255]*$")
-    return l, at or 1
-  elseif how == "word-right" then
-    if c > #s then return self:where("right") end
-    local _, e = s:find("^[^%w_\128-\255]*[%w_\128-\255]*", c)
-    return l, (e or c) + 1
-  end
+-- Doc.moves[how](doc, n) → l, c: where a move goes, without moving. Needle's own: left right up down home end
+-- start end-of-doc page-up page-down. An extension adds more (or changes one) by setting Doc.moves[name].
+Doc.moves = {}
+local M = Doc.moves
+function M.left(d)
+  local l, c = d.l, d.c
+  if c > 1 then return l, Doc.left_of(d.lines[l], c) elseif l > 1 then return l - 1, #d.lines[l - 1] + 1 end
   return l, c
+end
+function M.right(d)
+  local l, c, s = d.l, d.c, d.lines[d.l]
+  if c <= #s then return l, Doc.right_of(s, c) elseif l < #d.lines then return l + 1, 1 end
+  return l, c
+end
+function M.home(d) return d.l, 1 end
+M["end"] = function(d) return d.l, #d.lines[d.l] + 1 end
+function M.start() return 1, 1 end
+M["end-of-doc"] = function(d) return #d.lines, #d.lines[#d.lines] + 1 end
+local function vertical(d, by)                            -- up and down keep the column they started in
+  local nl = math.max(1, math.min(#d.lines, d.l + by))
+  d.want = d.want or letters_before(d.lines[d.l], d.c)
+  local target = d.lines[nl]
+  return nl, byte_of_letter(target, math.min(d.want, utf8.len(target) or #target))
+end
+function M.up(d) return vertical(d, -1) end
+function M.down(d) return vertical(d, 1) end
+M["page-up"] = function(d, n) return vertical(d, -(n or 20)) end
+M["page-down"] = function(d, n) return vertical(d, n or 20) end
+
+function Doc:where(how, n)
+  local fn = M[how]
+  if not fn then return self.l, self.c end
+  return fn(self, n)
 end
 
 function Doc:move(how, select, n)

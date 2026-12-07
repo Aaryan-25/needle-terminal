@@ -7,8 +7,9 @@
 -- Each is a folder with an `extension.txt` (see docs/EXTENSIONS.md) and its code:
 --   kind: lua       Needle runs `run` (default init.lua) inside itself, with the same power as its own code
 --                   (or, with `power: limited`, in a fenced world: lua/sandbox.lua)
---   kind: program   Needle starts `run` (any command: "python3 main.py", "./main.sh", "mask run cage -- …")
---                   and talks to it through the bridge (lua/bridge.lua)
+--   any other kind  is given by an extension: needle.extensions.give_kind(name, {start =, stop =, about =}).
+--                   The bridge extension gives "program": Needle starts `run` (any command) and talks to it.
+--                   An extension whose kind nobody gives (yet) waits, and starts when its giver loads.
 --
 -- Each extension's record (needle.extensions.by_name[NAME]):
 --   status   "on" · "off" · "failed" · "waiting" (something it needs isn't on) · "stopped" (a program that ended)
@@ -23,7 +24,7 @@ local journal = require "journal"
 local settings = require "settings"
 local commands = require "commands"
 
-local ext = { list = {}, by_name = {} }
+local ext = { list = {}, by_name = {}, kinds = {} }
 ext.places = {
   { dir = nc.data_dir .. "/extensions", origin = "comes with Needle" },
   { dir = nc.config_dir .. "/extensions", origin = "yours" },
@@ -74,10 +75,10 @@ function ext.read_about(dir, folder_name)
     if not nc.info(dir .. "/" .. a.run) then
       a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "its code, " .. a.run .. ", isn't in the folder" }
     end
-  elseif a.kind == "program" then
-    if not a.run then a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "kind is program, but there's no `run:` line saying what to start" } end
-  else
-    a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "kind must be lua or program, not \"" .. a.kind .. "\"" }
+  elseif not a.kind:match("^[%w_%-]+$") then
+    a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "kind should be one word (lua, program …), not \"" .. a.kind .. "\"" }
+  elseif not a.run then
+    a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "kind is " .. a.kind .. ", but there's no `run:` line saying what to start" }
   end
   if RESERVED[a.name] then
     a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "\"" .. a.name .. "\" is Needle's own name: give it another" }
@@ -202,9 +203,20 @@ function ext.clean(rec)
   needle.views.remove_owner(rec.name)
   needle.services.remove_owner(rec.name)                 -- its timers, watches, glass layer, animation
   needle.sandbox.forget(rec.name)
-  if needle.bridge then
-    needle.bridge.stop(rec)
-    needle.bridge.remove_owner(rec.name)                 -- calls it gave programs
+  local kind = ext.kinds[rec.kind]                       -- its program (or whatever its kind runs) stops
+  if kind and kind.stop then touch.guard(kind.owner, kind.stop, rec) end
+  touch.emit("extension.off", rec)                       -- (givers of kinds take back what it had from them)
+  for name, k in pairs(ext.kinds) do                     -- the kinds it gave go, and so do the extensions of them
+    if k.owner == rec.name then
+      ext.kinds[name] = nil
+      for _, r in ipairs(ext.list) do
+        if r.kind == name and r.status == "on" then
+          ext.clean(r)
+          r.status, r.why = "waiting", "its kind, " .. name .. ", was given by " .. rec.name .. ", which is off"
+          journal.add("off", r.name, r.why)
+        end
+      end
+    end
   end
   nc.redraw()
 end
@@ -214,7 +226,8 @@ local function fail(rec, text, where, trace)
   ext.clean(rec)
 end
 
-local function load_one(rec)
+local load_one
+function load_one(rec)
   rec.status, rec.error, rec.where, rec.trace, rec.why = "loading", nil, nil, nil, nil
   for _, p in ipairs(rec.problems) do
     if p.fatal then
@@ -254,9 +267,17 @@ local function load_one(rec)
       return fail(rec, text, where, err)
     end
   else
+    local kind = ext.kinds[rec.kind]
+    if not kind then
+      rec.status = "waiting"
+      rec.why = "no extension gives the kind \"" .. rec.kind .. "\" (\"program\" comes from the bridge extension)"
+      journal.add("off", rec.name, rec.why)
+      return
+    end
     rec.api = make_api(rec)
-    local ok, why = needle.bridge.start(rec)
-    if not ok then
+    local ok, started, why = touch.guard(kind.owner, kind.start, rec)
+    if not ok or not started then
+      why = ok and (why or "its kind's giver couldn't start it") or tostring(started)
       journal.add("error", rec.name, why)
       return fail(rec, why)
     end
@@ -264,6 +285,21 @@ local function load_one(rec)
   rec.status, rec.load_ms, rec.loaded_at = "on", math.floor((nc.time() - t0) * 1000 + 0.5), os.time()
   journal.add("load", rec.name, "loaded (" .. rec.kind .. ") in " .. rec.load_ms .. " ms")
   touch.emit("extension.loaded", rec)
+  for name, k in pairs(ext.kinds) do                     -- it gave a kind: what was waiting for it starts now
+    if k.owner == rec.name then
+      for _, r in ipairs(ext.list) do if r.kind == name and r.status == "waiting" then ext.load_one(r) end end
+    end
+  end
+end
+
+-- give_kind(name, {start = fn(rec) → true | false, why;  stop = fn(rec);  about = "…"}): extensions of that kind
+-- are started by start (and stopped by stop). Only one giver per kind.
+function ext.give_kind(name, how)
+  assert(type(name) == "string" and name ~= "lua", "give_kind: a kind needs a name (and lua is Needle's own)")
+  assert(type(how) == "table" and type(how.start) == "function", "give_kind: needs {start = function(rec) … end}")
+  local giver = ext.kinds[name]
+  if giver and giver.owner ~= touch.owner then error("the kind " .. name .. " is already given by " .. giver.owner, 2) end
+  ext.kinds[name] = { name = name, start = how.start, stop = how.stop, about = how.about or "", owner = touch.owner }
 end
 
 -- load in an order where everything an extension needs comes before it
@@ -372,7 +408,9 @@ touch.on_error = function(owner, text, where)
   if rec and rec.status == "on" then rec.runtime_errors = rec.runtime_errors + 1; rec.last_error = { text = text, where = where, time = os.time() } end
 end
 
+ext.load_one = function(rec) return load_one(rec) end
 touch.signal("extension.loaded", "An extension finished loading.", { args = "its record" })
+touch.signal("extension.off", "An extension was turned off, failed or is reloading: everything it made is being taken away.", { args = "its record" })
 
 -- ------------------------------------------------------------------ the report (needle --check)
 function ext.report()
