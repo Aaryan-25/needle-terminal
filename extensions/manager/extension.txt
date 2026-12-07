@@ -1,0 +1,7 @@
+name: manager
+about: The extension manager (Ctrl+,): turn extensions on and off, change every setting (Needle's own and each extension's) right here, install an extension from a Git link, remove one of yours.
+kind: lua
+run: init.lua
+version: 1
+author: Needle
+key: ctrl+,

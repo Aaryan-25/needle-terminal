@@ -1,0 +1,6 @@
+name: editor-basics
+about: What every code editor has: line numbers, the current line lit, matching brackets, auto-indent, closing brackets and quotes, Tab/Shift+Tab on a selection, moving and copying lines.
+kind: lua
+run: init.lua
+version: 1
+author: Needle

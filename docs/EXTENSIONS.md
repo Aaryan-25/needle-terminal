@@ -33,13 +33,17 @@ turned off like any other (`needle --safe` starts with none of them: the bare no
 same name replaces it. They are:
 
 - **menu**: the extension menu (Ctrl+E)
+- **dashboard**: the start screen (`needle.dashboard.add{ title =, key =, run = }` adds an entry)
+- **manager**: extensions on and off, every setting, install from a Git link (Ctrl+,)
+- **keys**: change any key (Ctrl+Alt+K); kept in keys.txt, all back to normal when it's off
+- **files**: the folder tree on the left (`needle.files`; touch point `files.row` for what a row says)
+- **panels**: the area on the right; other extensions show their views there with
+  `needle.panels.add{ title = "Files", view = my_view }` (tabs, resizing and minimising come free)
+- **editor-basics**: line numbers, current line, brackets, auto-indent, closing pairs, indenting, moving lines
 - **bridge**: gives the kind `program` (without it, program extensions wait)
 - **word-editing**: Ctrl+←/→, Ctrl+Backspace/Delete, double and triple click, Home to the first word
 - **command-palette**: Ctrl+Shift+P runs any command by its name
 - **position**: line and column on the bottom line (a `power: limited` extension: a small example of one)
-- **files**: the folder tree on the left (`needle.files`; touch point `files.row` for what a row says)
-- **panels**: the area on the right; other extensions show their views there with
-  `needle.panels.add{ title = "Files", view = my_view }` (tabs, resizing and minimising come free)
 
 ## Your first extension in five minutes
 

@@ -1,0 +1,7 @@
+name: keys
+about: The shortcut-keys manager (Ctrl+Alt+K): every command and its keys; type to find one, Enter and press new keys to change them, Delete to take them away. Kept in keys.txt; turn it off and every key is back to normal.
+kind: lua
+run: init.lua
+version: 1
+author: Needle
+key: ctrl+alt+k

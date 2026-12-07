@@ -1,0 +1,7 @@
+name: dashboard
+about: The start screen: a game-like menu when Needle opens with no file. New, open, a folder, your recent files, extensions, keys, how Needle works; each shows its key, so you learn them. Ctrl+Alt+D brings it back.
+kind: lua
+run: init.lua
+version: 1
+author: Needle
+key: ctrl+alt+d

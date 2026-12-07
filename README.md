@@ -6,13 +6,14 @@ how a letter is typed, what a key does, how a line is drawn, where the panels go
 like through the glass. Extensions can be Lua (running inside Needle) or **any program in any language**
 (talking to Needle through the bridge: it can stop or replace touch points, make its own, and draw panels).
 
-It comes with a few extensions, made the same way as yours and turned off the same way:
-- **menu** (Ctrl+E): every extension, what it needs, what failed and exactly where, what's happening, every touch
-  point and who uses it; makes new extensions from templates
+It comes with extensions, made the same way as yours and turned off the same way:
+- **dashboard**: the start screen (Ctrl+Alt+D) · **manager**: extensions and every setting (Ctrl+,) ·
+  **keys**: change any key (Ctrl+Alt+K) · **menu**: how Needle and its extensions work (Ctrl+E)
+- **files**: the folder tree on the left (Ctrl+B) · **panels**: the area on the right (Ctrl+Alt+O opens a file
+  beside the page)
+- **editor-basics**: line numbers, the current line, matching brackets, auto-indent, closing pairs, Tab on a
+  selection, moving and copying lines · **word-editing** · **command-palette** (Ctrl+Shift+P) · **position**
 - **bridge**: lets programs in any language be extensions
-- **files**: the folder tree on the left, like VS Code's (Ctrl+B, Ctrl+Shift+E)
-- **panels**: the area on the right (a file beside the page with Ctrl+Alt+O, tabs, drag to resize, minimise)
-- **word-editing**, **command-palette** (Ctrl+Shift+P), **position** (line and column)
 
 `needle --safe` starts with none of them: the bare notepad.
 
@@ -54,7 +55,9 @@ Ctrl+←/→ by word · Ctrl+Backspace/Delete a word · double click a word, tri
 **Ctrl+Alt+O** open a file beside · F6 page ↔ panel · Ctrl+Alt+M minimise panels · Ctrl+Alt+W close a panel ·
 Ctrl+Alt+PageUp/PageDown between panels · Ctrl+Alt+←/→ narrower/wider ·
 **Ctrl+B** the folder tree · **Ctrl+Shift+E** into it (there: arrows, Enter, Ctrl+Enter beside, n new file,
-m new folder, F2 rename, Delete, h hidden files, Escape back).
+m new folder, F2 rename, Delete, h hidden files, Escape back) · Alt+↑/↓ move a line · Ctrl+Shift+D copy a line ·
+Ctrl+Shift+K delete a line · Shift+Tab un-indent · **Ctrl+Alt+D** the start screen · **Ctrl+,** extensions and
+settings · **Ctrl+Alt+K** keys (every key can be changed there).
 
 ## Making an extension
 Ctrl+E → **5 MAKE ONE** → Enter → a name. Needle makes it in `~/.config/needle/extensions/NAME/`, turns it on and
@@ -100,6 +103,10 @@ lua/                 Needle itself, in Lua: everything an extension can change
 extensions/          what comes with Needle, each an ordinary extension:
 ├── menu/            the extension menu (init.lua, tabs.lua, make.lua, templates/)
 ├── bridge/          programs in any language as extensions (the line protocol, asks, program panels)
+├── dashboard/       the start screen
+├── manager/         extensions on/off, every setting, install from Git
+├── keys/            the shortcut-keys manager (your keys in keys.txt)
+├── editor-basics/   line numbers, brackets, auto-indent, closing pairs, lines
 ├── files/           the folder tree on the left
 ├── panels/          the panel area on the right: tabs, resizing, minimising, a file beside the page
 ├── word-editing/    moving and deleting by words, double and triple click
@@ -127,5 +134,6 @@ what Needle can't see).
 | a new C function for Lua | `src/door.c` |
 
 ## Your files
-`~/.config/needle/`: `settings.txt` (every setting, `name = value`), `extensions/` (your extensions),
-`extensions-off.txt` (the ones turned off). `NEEDLE_CONFIG=/some/folder` uses another place.
+`~/.config/needle/`: `settings.txt` (every setting, `name = value`), `keys.txt` (keys you changed),
+`extensions/` (your extensions), `extensions-off.txt` (the ones turned off), `data/` (what extensions keep, like
+the dashboard's recent files), `removed/` (extensions you removed). `NEEDLE_CONFIG=/some/folder` uses another place.
