@@ -37,6 +37,7 @@ same name replaces it. They are:
 - **word-editing**: Ctrl+←/→, Ctrl+Backspace/Delete, double and triple click, Home to the first word
 - **command-palette**: Ctrl+Shift+P runs any command by its name
 - **position**: line and column on the bottom line (a `power: limited` extension: a small example of one)
+- **files**: the folder tree on the left (`needle.files`; touch point `files.row` for what a row says)
 - **panels**: the area on the right; other extensions show their views there with
   `needle.panels.add{ title = "Files", view = my_view }` (tabs, resizing and minimising come free)
 
@@ -437,8 +438,7 @@ How the extensions planned for Needle fit in (none of these is built yet):
   (back to normal when it's off), saved in its own file
 - **colouring and structuring code**: replace `page.draw_line` (colours), on `doc.changed` (re-read the code),
   before `doc.save` (tidy it with a formatter program)
-- **folders like VS Code**: a view docked on the left, `nc.list`, `needle.watch` (redraw when files change),
-  `needle.open`
+- **folders like VS Code**: built, as the `files` extension
 - **media and document opener**: replace `open` for pictures (`nc.picture`) and documents (a program that turns
   PDF/DOCX into text or pictures)
 - **panels on the right** (sizes, minimising): built, as the `panels` extension (`needle.panels.add`)

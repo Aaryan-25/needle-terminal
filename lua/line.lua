@@ -59,7 +59,7 @@ function Line:draw(x, y, w, h)
     font:text(self.message, x + 12, ty, look.text)
     return
   end
-  local doc = needle.focus and needle.focus.doc
+  local doc = needle.current_doc and needle.current_doc() or (needle.focus and needle.focus.doc)   -- (the page's, even while a tree has the keyboard)
   local s = touch.call("status", doc) or { left = {}, right = {} }
   font:text(table.concat(s.left or {}, "   "), x + 12, ty, look.dim)
   local right = table.concat(s.right or {}, "   ")

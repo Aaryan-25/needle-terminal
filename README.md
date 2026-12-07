@@ -10,6 +10,7 @@ It comes with a few extensions, made the same way as yours and turned off the sa
 - **menu** (Ctrl+E): every extension, what it needs, what failed and exactly where, what's happening, every touch
   point and who uses it; makes new extensions from templates
 - **bridge**: lets programs in any language be extensions
+- **files**: the folder tree on the left, like VS Code's (Ctrl+B, Ctrl+Shift+E)
 - **panels**: the area on the right (a file beside the page with Ctrl+Alt+O, tabs, drag to resize, minimise)
 - **word-editing**, **command-palette** (Ctrl+Shift+P), **position** (line and column)
 
@@ -51,7 +52,9 @@ the mouse: click, drag to select, the wheel scrolls.
 From the extensions that come with it: **Ctrl+E** the extension menu · **Ctrl+Shift+P** any command by its name ·
 Ctrl+←/→ by word · Ctrl+Backspace/Delete a word · double click a word, triple click a line ·
 **Ctrl+Alt+O** open a file beside · F6 page ↔ panel · Ctrl+Alt+M minimise panels · Ctrl+Alt+W close a panel ·
-Ctrl+Alt+PageUp/PageDown between panels · Ctrl+Alt+←/→ narrower/wider.
+Ctrl+Alt+PageUp/PageDown between panels · Ctrl+Alt+←/→ narrower/wider ·
+**Ctrl+B** the folder tree · **Ctrl+Shift+E** into it (there: arrows, Enter, Ctrl+Enter beside, n new file,
+m new folder, F2 rename, Delete, h hidden files, Escape back).
 
 ## Making an extension
 Ctrl+E → **5 MAKE ONE** → Enter → a name. Needle makes it in `~/.config/needle/extensions/NAME/`, turns it on and
@@ -97,6 +100,7 @@ lua/                 Needle itself, in Lua: everything an extension can change
 extensions/          what comes with Needle, each an ordinary extension:
 ├── menu/            the extension menu (init.lua, tabs.lua, make.lua, templates/)
 ├── bridge/          programs in any language as extensions (the line protocol, asks, program panels)
+├── files/           the folder tree on the left
 ├── panels/          the panel area on the right: tabs, resizing, minimising, a file beside the page
 ├── word-editing/    moving and deleting by words, double and triple click
 ├── command-palette/ Ctrl+Shift+P

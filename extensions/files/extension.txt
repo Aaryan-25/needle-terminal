@@ -1,0 +1,8 @@
+# The folder tree, like VS Code's, on the left.
+name: files
+about: A folder tree on the left, like VS Code's: open files, open them beside, make, rename and delete files and folders. Updates itself when files change on disk.
+kind: lua
+run: init.lua
+version: 1
+author: Needle
+key: ctrl+b

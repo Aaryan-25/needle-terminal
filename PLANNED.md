@@ -1,6 +1,6 @@
 # Planned extensions
 
-Your ideas for Needle's extensions, kept here so none is lost. Built so far: **panels**. (Also coming with
+Your ideas for Needle's extensions, kept here so none is lost. Built so far: **panels**, **files** (the folder tree). (Also coming with
 Needle: menu, bridge, word-editing, command-palette, position.) Each one is an ordinary extension, built and turned off the
 same way as any other, and follows docs/EXTENSIONS.md.
 
@@ -11,7 +11,7 @@ same way as any other, and follows docs/EXTENSIONS.md.
 | 1 | **Extension manager** | Extension manager with in-extension settings | `needle.extensions`, `needle.settings.list`, an overlay | must |
 | 2 | **Start dashboard** | A game-like menu or dashboard on the start screen, like Neovim's: basic navigation, user friendly, beginner friendly | overlay on `start`, commands | must |
 | 3 | **Panels** ✓ built | Panels on the right, like Claude opens files on the right while making itself smaller; sizes for them, minimising | `needle.dock`, dragging; gives `needle.panels` to other extensions | must, **done** |
-| 4 | **Folder tree** | A folder system like in VS Code | a docked view, `nc.list`, `needle.watch`, `needle.open` | must |
+| 4 | **Folder tree** ✓ built (`files`) | A folder system like in VS Code | a docked view, `nc.list`, `needle.watch`, `needle.open` | must, **done** |
 | 5 | **Code editor basics** | Common code editor extensions | `page.margin`, `page.draw_margin`, `page.draw_line`, `before("doc.insert")` | must |
 | 6 | **Shortcut-keys manager** | Shortcut-keys manager | `needle.commands.keys`, `needle.unkey`, `needle.key` | must |
 | 7 | **CRT screen** | CRT screen (from the CRT terminal), with all its look settings | `needle.glass` layer, `u_previous`, `nc.glass_value`, `needle.animate` | later |
@@ -25,7 +25,7 @@ same way as any other, and follows docs/EXTENSIONS.md.
 
 ## Order for the "must" ones
 1. ~~**Panels (3)**~~ done: the folder tree (4), and later the live view, browser and docs opener, sit in them.
-2. **Folder tree (4)** and **code editor basics (5)**: with these, Needle is a usable code editor.
+2. ~~**Folder tree (4)**~~ done; **code editor basics (5)** next: with it, Needle is a usable code editor.
 3. **Extension manager (1)**: settings get changed in Needle, not in settings.txt.
 4. **Start dashboard (2)** and **shortcut-keys manager (6)**: friendly for beginners, yours to shape.
 

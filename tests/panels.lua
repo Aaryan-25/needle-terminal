@@ -14,7 +14,7 @@ for _, a in ipairs(needle.views.areas) do
   if a.view == needle.main then main = a elseif a.view.name == "panel area" then area = a end
 end
 test.check(area and area.w == 440 and area.x + area.w == W, "the panel area is on the right, 440 wide")
-test.check(main and main.w == W - 440, "the page got narrower to make room")
+test.check(main and main.x + main.w == area.x, "the page got narrower to make room")
 test.check(needle.focus.doc and needle.focus.doc.path == file, "the file beside has the keyboard")
 test.type("X")
 test.check(needle.focus.doc.lines[1] == "Xon the right" and needle.main.doc.lines[1] == "", "typing goes to the page in the panel")
@@ -58,4 +58,4 @@ test.key("ctrl+alt+w"); test.draw()
 area = nil
 for _, a in ipairs(needle.views.areas) do if a.view.name == "panel area" then area = a end end
 test.check(area == nil and #P.list == 0, "closing the last panel: no area left")
-test.check(needle.views.areas[1].w == W, "the page is full width again")
+test.check(needle.views.areas[1].x + needle.views.areas[1].w == W, "the page reaches the right edge again")
