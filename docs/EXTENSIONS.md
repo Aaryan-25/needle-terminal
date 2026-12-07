@@ -55,6 +55,7 @@ run: init.lua                lua: the file to run (init.lua if left out)
 needs: menu, other-thing     extensions that must be on first; if one is off, this one waits
 version: 1
 author: you
+power: limited               lua only: a fenced world (its own folder only, no programs; see "Power")
 power: full                  program only: may also run any Lua inside Needle (the "lua" call)
 key: ctrl+alt+h              just a note for people: its main key
 needle: 1.0                  the oldest Needle it works with (a newer one is needed: it fails, saying so)
@@ -82,7 +83,8 @@ When Needle starts, this is the order of everything:
 
 Every step is written in the **journal** (Ctrl+E → 3). Turning an extension off later (Space in Ctrl+E) takes
 away what it made through Needle: its hooks, commands (a command it replaced comes back), keys, views,
-overlays, the touch points it defined, the calls it gave the bridge, its `needle.animate`, and its program.
+overlays, docks, the touch points it defined, the calls it gave the bridge, its timers, watches, glass layer,
+`needle.animate`, the keys it took away (they come back), and its program.
 Whatever needs it goes to sleep. What it changed *directly* (a field of `needle.look`, a function it swapped
 in `needle`, a glass shader, a program it started itself with `nc.run`) Needle can't see: undo those in
 `ext.cleanup`. Turning it on again, or reloading it (R, or just saving one of its files), runs it fresh.
@@ -152,6 +154,11 @@ screen      needle.View:extend()  needle.overlay(v)  needle.close_overlay(v)  ne
 the rest    needle.journal.add(kind, who, text)   needle.extensions (list, by_name, turn_on/off, reload)
             needle.bridge.add(name, about, fn)    needle.wake_in(seconds)   needle.menu (the extension menu)
             needle.animate(true/false)  (draw every frame while you move something; off by itself when you're off)
+time        needle.later(seconds, fn) → t   needle.every(seconds, fn) → t   t:stop()
+files       needle.watch(path) → w | nil, why  → the signal "file.changed" (path, changed|made|gone|moved)  w:stop()
+keys        needle.unkey(keys [, command])   takes a key away (from Needle's own commands too) until you're off
+panels      needle.dock(view, side, size) → dock (dock.size = 0 minimises)   needle.undock(view)
+glass       needle.glass(shader [, order]) → true | false, why   needle.glass(nil) (your layer of the glass)
 ```
 
 A Lua extension also gets its own table as `...`:
@@ -185,7 +192,9 @@ letters     nc.font(path, size) → font:text(words, x, y, colour) → x   font:
 bytes       nc.from_base64(text) → bytes
 pictures    nc.picture(path) → pic   nc.picture_from_pixels(w, h, bytes) → pic   (made in memory)
             pic:size() → w, h   pic:draw(x, y [, w, h])   (PNG, JPG, BMP, GIF's first frame …)
-the glass   nc.glass(shader_source) → true | false, why   nc.glass_value(name, a [, b, c, d])   nc.gpu()
+the glass   nc.glass(layer_name, shader [, order]) → true | false, why   nc.glass(layer_name, "") removes it
+            nc.glass_layers() → { {name=, order=}, … }   nc.glass_value(name, a [, b, c, d])   nc.gpu()
+            (extensions use needle.glass: the layer is named after them and goes when they're off)
 window      nc.title(words)  nc.fullscreen(true)  nc.window_size() → w, h  nc.window_size(w, h)  nc.quit()
             nc.pointer("text" | "hand" | "arrow" | …)  nc.clipboard() / nc.clipboard(text)  nc.time()
             nc.held() → {ctrl, shift, alt, super}
@@ -195,6 +204,8 @@ programs    nc.run({"cmd", "arg"}, {folder=, env={"K=V"}}) → p   (never waits 
             p:write(text) → how many bytes it took now (send the rest later), or nil when it stopped listening
             p:read() / p:read_errors() → what arrived (at most 64 KB), "" for nothing yet, nil when it closed
             p:alive() → true | false, exit_code   p:kill()   p:close_input()   p:close() (stop it and let it go)
+watching    nc.watch(path) → number   nc.unwatch(number)   nc.watch_news() → { {path, kind}, … }
+            (extensions use needle.watch: news arrives as a signal, and stops when they're off)
 places      nc.data_dir (Needle's files)   nc.config_dir (~/.config/needle)   nc.home
 ```
 
@@ -235,11 +246,12 @@ An **overlay** covers the whole screen above everything (the extension menu is o
 
 ## The glass
 
-Everything Needle draws goes to the screen through a pane of glass: a GPU shader. The plain glass shows it as it
-is. An extension can put its own there, which is how a CRT screen is made:
+Everything Needle draws goes to the screen through a pane of glass, made of **layers**: GPU shaders, one per
+extension. The canvas goes through them from the lowest order to the highest, each seeing what the one before
+made. With no layers it shows as it is. A CRT is one layer:
 
 ```lua
-local ok, why = nc.glass([[
+local ok, why = needle.glass([[
 uniform float curve;
 void main() {
   vec2 p = v_uv * 2.0 - 1.0;
@@ -247,20 +259,20 @@ void main() {
   vec2 uv = p * 0.5 + 0.5;
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) { color = vec4(0.0); return; }
   float line = 0.85 + 0.15 * sin(uv.y * u_size.y * 3.14159);   // scanlines
-  color = texture(u_screen, uv) * line;
-}]])
+  vec4 now = texture(u_screen, uv) * line;
+  color = max(now, texture(u_previous, v_uv) * 0.85);   // burn-in: last frame fades slowly
+}]], 10)                                                  -- order 10: after layers with lower orders
 nc.glass_value("curve", 0.08)
 needle.animate(true)            -- if it moves by itself (flicker, u_time), draw every frame
 ```
 
-Already there for you: `u_screen` (what Needle drew), `u_previous` (what the glass showed last frame: for
+Already there for you: `u_screen` (what's under your layer), `u_previous` (what *your layer* made last frame: for
 burn-in, trails, phosphor glow), `u_size` (pixels), `u_time` (seconds), `v_uv` (where you are, 0 to 1), `color`
-(what to show). `nc.glass_value(name, a, b, c, d)` gives one to four numbers: declare them as `float`, `vec2`,
-`vec3` or `vec4`. A shader with a mistake doesn't change anything: `nc.glass` answers false and the reason (the
-GPU's error message; its line numbers count from your shader's first line). With no GPU (`nc.gpu()` is false,
-as on a Raspberry Pi 3 or older) there's no glass, and drawing stays plain. There's one glass at a time: the
-last `nc.glass` wins. `nc.glass("")` puts the plain glass back; do that in `ext.cleanup`.
-Use `needle.animate(true)` (not `nc.frames`) when it moves by itself.
+(what to show). `nc.glass_value(name, a, b, c, d)` gives one to four numbers to every layer: declare them as
+`float`, `vec2`, `vec3` or `vec4`. A shader with a mistake changes nothing: `needle.glass` answers false and the
+reason (its line numbers count from your shader's first line). Calling it again changes your layer;
+`needle.glass(nil)` removes it, and turning your extension off removes it too. With no GPU (`nc.gpu()` is false,
+as on a Raspberry Pi 3 or older) there's no glass, and drawing stays plain. Up to 16 layers.
 
 ## Program extensions and the bridge
 
@@ -329,6 +341,23 @@ save or change files in Needle's folder or any extension's (so it can't rewrite 
 against mistakes and simple tricks, not a wall: a program runs as you and can write files on its own. The only
 real wall is a cage.
 
+## Power
+
+Three levels, set by `power:` in extension.txt:
+
+- **limited** (Lua only): the extension runs in a fenced world (`lua/sandbox.lua`). It reads, writes, lists,
+  watches and opens files only in its own folder and its data folder (`~/.config/needle/data/NAME`); it can't
+  start programs (so it can't reach the network); it can't change `needle` or `nc`, reach other extensions,
+  the bridge, the menu, or other extensions' settings; no `debug`, no `require`, no bytecode. It still does what
+  editing extensions do: hooks, commands, keys, views, docks, timers, the glass, and reading the pages *you*
+  open. A save it makes, or a save it redirects through a `replace`, outside its folder is refused.
+- **normal** (the default): everything Needle's own code can do.
+- **full** (programs): normal, plus running Lua inside Needle through the bridge.
+
+`limited` is a fence, not a wall: objects it's handed (the page, a document, `needle.View`) are Needle's real ones,
+and a determined extension could still misbehave through them inside Needle. Code you don't trust at all belongs
+in a program extension inside a cage.
+
 ## When something fails
 
 Needle is built so that an extension's mistakes stay that extension's:
@@ -360,12 +389,14 @@ These keep any number of extensions understandable:
    then turning it off really undoes it.
 3. **Name things after yourself**: commands `NAME:verb`, settings `NAME.thing` (ext.setting does it),
    your own touch points `NAME.something`. Then the menu can show who did what.
-4. **Undo what you did** that Needle can't see: a glass shader, a colour you set in `needle.look`, a function you
-   swapped, a program you ran yourself with `nc.run`. Put it in `ext.cleanup`.
-5. **Say what you need** with `needs:` instead of hoping the other one loaded first.
-6. **Make your own touch points** for the things other extensions might want to change. Then your extension
+4. **Ask Needle, so it can take it back**: `needle.glass`, `needle.later`/`every`, `needle.watch`, `needle.dock`,
+   `needle.unkey`, `needle.animate` all go by themselves when you're off. Undo what Needle can't see (a colour you
+   set in `needle.look`, a function you swapped, a program you ran yourself with `nc.run`) in `ext.cleanup`.
+5. **Ask for the least power that works.** `power: limited` if it only needs its own folder.
+6. **Say what you need** with `needs:` instead of hoping the other one loaded first.
+7. **Make your own touch points** for the things other extensions might want to change. Then your extension
    is as moddable as Needle.
-7. **Keep it readable**: say at the top of each file what it does; one file per job.
+8. **Keep it readable**: say at the top of each file what it does; one file per job.
 
 ## Sharing an extension
 
@@ -378,17 +409,20 @@ anything you can do. If you don't trust it, make it a program extension and run 
 How the extensions planned for Needle fit in (none of these is built yet):
 
 - **extension manager with settings inside**: `needle.extensions` (turn_on, turn_off, reload, list) and
-  `needle.settings.list` (every setting with its about), in an overlay
+  `needle.settings.list` (every setting with its about), in an overlay; `needle.watch` on the extension folders to
+  see new ones arrive
 - **start screen / dashboard** (like Neovim's): an overlay opened on `start` when no file was given, with
   commands for new / open / recent / extensions
-- **CRT screen**: the glass (`nc.glass`, `nc.glass_value`, `u_previous` for burn-in, `needle.animate`), with its
+- **CRT screen**: a glass layer (`needle.glass`, `nc.glass_value`, `u_previous` for burn-in, `needle.animate`), with its
   look settings as `ext.setting`s; mouse positions under a curved glass can be corrected by replacing `mouse`
 - **code editor things** (line numbers, current line, brackets, indent): `page.margin` + `page.draw_margin`,
   `page.draw_line`, before `doc.insert`
-- **shortcut-keys manager**: `needle.commands.keys` and `needle.key`, saved in its own file
+- **shortcut-keys manager**: `needle.commands.keys` to list them, `needle.unkey` + `needle.key` to change them
+  (back to normal when it's off), saved in its own file
 - **colouring and structuring code**: replace `page.draw_line` (colours), on `doc.changed` (re-read the code),
   before `doc.save` (tidy it with a formatter program)
-- **folders like VS Code**: a view docked on the left, `nc.list`, `needle.open`
+- **folders like VS Code**: a view docked on the left, `nc.list`, `needle.watch` (redraw when files change),
+  `needle.open`
 - **media and document opener**: replace `open` for pictures (`nc.picture`) and documents (a program that turns
   PDF/DOCX into text or pictures)
 - **panels on the right** (sizes, minimising): `needle.dock` (its `size`, 0 to minimise), drag its edge (the

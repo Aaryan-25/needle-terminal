@@ -7,6 +7,7 @@
  *   glass.c     showing the canvas on the screen: through the GPU (with an optional shader, "the glass")
  *               or plain, with SDL's own drawing when there's no GPU
  *   programs.c  starting other programs and talking to them through pipes (the bridge's base)
+ *   watch.c     telling Lua when files change on disk
  *   door.c      the door between C and Lua: every C function Lua can call, in one table called `nc`
  *
  * Everything else (the notepad, touch points, extensions, the bridge's messages) is Lua, in lua/.
@@ -55,7 +56,8 @@ void font_glyphs(Font *f, const unsigned *index, const int *gx, const int *gy, i
 SDL_Window *glass_open(const char *title, int w, int h, bool want_gpu);   /* NULL: no window could be made */
 bool glass_gpu(void);                             /* true when the GPU draws (shaders possible) */
 void glass_show(void);                            /* put the canvas on the screen */
-const char *glass_shader(const char *fragment);   /* NULL = it worked, else the error; "" = back to plain glass */
+const char *glass_layer(const char *name, const char *fragment, double order);   /* NULL = it worked; "" removes */
+int glass_layers(const char **names, double *orders, int max);                   /* the layers, in order */
 const char *glass_value(const char *name, const float *v, int n);   /* 1-4 numbers → uniform float/vec2/3/4 NAME; NULL = ok */
 void glass_end(void);
 
@@ -69,6 +71,11 @@ void program_close_input(Program *p);
 void program_kill(Program *p);
 void program_free(Program *p);
 int programs_running(void);
+
+/* ---------------------------------------------------------------- watching files (watch.c) */
+int watch_add(const char *path);                  /* → its number, or -1 (errno says why) */
+void watch_remove(int number);
+void watch_poll(void (*fn)(const char *path, const char *kind));
 
 /* ---------------------------------------------------------------- the door (door.c) */
 extern SDL_Window *WIN;

@@ -265,6 +265,11 @@ end, { args = "path", answer = "the document, or nil + why" })
 touch.action("doc.save", "Writes a document to its file.", function(doc, path)
   path = path or doc.path
   if not path then return nil, "this page has no file name yet" end
+  -- the last fence for power: limited (a limited extension's replace of doc.save runs as it, right here)
+  local sb = needle.sandbox
+  if sb and sb.limited[touch.owner] and not sb.inside(touch.owner, path) then
+    return nil, touch.owner .. " has power: limited, so it can only save inside its own folder"
+  end
   local text = doc:text()
   if doc.ends_with_newline ~= false then text = text .. "\n" end
   if doc.crlf then text = text:gsub("\n", "\r\n") end

@@ -253,12 +253,28 @@ static int l_clipboard(lua_State *L) {
 }
 
 /* ------------------------------------------------------------------ the glass (see glass.c) */
-/* nc.glass(fragment_shader_source) → true, or false + why;  nc.glass("") → the plain glass again */
+/* nc.glass(name, fragment_shader_source [, order]) → true, or false + why
+ *   adds (or changes) the glass layer called name; layers run from the lowest order to the highest (0 if not said)
+ * nc.glass(name, "") removes it.  (In Lua extensions use needle.glass(source, order): it names the layer after the
+ * extension and removes it when the extension is turned off.) */
 static int l_glass(lua_State *L) {
-    const char *why = glass_shader(luaL_optstring(L, 1, ""));
+    const char *why = glass_layer(luaL_checkstring(L, 1), luaL_optstring(L, 2, ""), luaL_optnumber(L, 3, 0));
     WANT_DRAW = true;
     if (!why) { lua_pushboolean(L, 1); return 1; }
     lua_pushboolean(L, 0); lua_pushstring(L, why); return 2;
+}
+/* nc.glass_layers() → { {name=, order=}, … } in the order the canvas goes through them */
+static int l_glass_layers(lua_State *L) {
+    const char *names[16]; double orders[16];
+    int n = glass_layers(names, orders, 16);
+    lua_createtable(L, n, 0);
+    for (int i = 0; i < n; i++) {
+        lua_createtable(L, 0, 2);
+        lua_pushstring(L, names[i]); lua_setfield(L, -2, "name");
+        lua_pushnumber(L, orders[i]); lua_setfield(L, -2, "order");
+        lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
 }
 /* nc.glass_value(name, a [, b, c, d]): one to four numbers → uniform float / vec2 / vec3 / vec4 NAME */
 static int l_glass_value(lua_State *L) {
@@ -332,6 +348,31 @@ static int l_make_folder(lua_State *L) {
     for (char *s = p + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(p, 0755); *s = '/'; }
     struct stat st;
     lua_pushboolean(L, mkdir(p, 0755) == 0 || (stat(p, &st) == 0 && S_ISDIR(st.st_mode)));
+    return 1;
+}
+
+/* ------------------------------------------------------------------ watching (see watch.c) */
+/* nc.watch(path) → a number (changes then arrive as the "file.changed" signal), or nil + why
+ * (in Lua extensions use needle.watch: it stops watching when the extension is turned off) */
+static int l_watch(lua_State *L) {
+    int n = watch_add(luaL_checkstring(L, 1));
+    if (n < 0) { lua_pushnil(L); lua_pushstring(L, strerror(errno)); return 2; }
+    lua_pushinteger(L, n);
+    return 1;
+}
+static int l_unwatch(lua_State *L) { watch_remove((int) luaL_checkinteger(L, 1)); return 0; }
+/* nc.watch_news() → { {path, kind}, … }: what changed since last asked (lua/services.lua asks every tick) */
+static lua_State *news_L;
+static void add_news(const char *path, const char *kind) {
+    lua_createtable(news_L, 2, 0);
+    lua_pushstring(news_L, path); lua_rawseti(news_L, -2, 1);
+    lua_pushstring(news_L, kind); lua_rawseti(news_L, -2, 2);
+    lua_rawseti(news_L, -2, (lua_Integer) luaL_len(news_L, -2) + 1);
+}
+static int l_watch_news(lua_State *L) {
+    lua_newtable(L);
+    news_L = L;
+    watch_poll(add_news);
     return 1;
 }
 
@@ -449,9 +490,9 @@ void door_open(lua_State *L) {
         {"font", l_font}, {"picture", l_picture}, {"picture_from_pixels", l_picture_from_pixels}, {"pixels", l_pixels}, {"from_base64", l_from_base64},
         {"redraw", l_redraw}, {"frames", l_frames}, {"quit", l_quit}, {"title", l_title}, {"fullscreen", l_fullscreen}, {"window_size", l_window_size},
         {"pointer", l_pointer}, {"time", l_time}, {"held", l_held}, {"sleep", l_sleep}, {"clipboard", l_clipboard},
-        {"glass", l_glass}, {"glass_value", l_glass_value}, {"gpu", l_gpu}, {"can_shape", l_can_shape},
+        {"glass", l_glass}, {"glass_layers", l_glass_layers}, {"glass_value", l_glass_value}, {"gpu", l_gpu}, {"can_shape", l_can_shape},
         {"list", l_list}, {"info", l_info}, {"make_folder", l_make_folder}, {"real_path", l_real_path}, {"set_mode", l_set_mode},
-        {"run", l_run},
+        {"run", l_run}, {"watch", l_watch}, {"unwatch", l_unwatch}, {"watch_news", l_watch_news},
         {NULL, NULL} }));
     lua_pushstring(L, DATA_DIR); lua_setfield(L, -2, "data_dir");
     const char *home = getenv("HOME");

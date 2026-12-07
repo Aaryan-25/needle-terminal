@@ -79,6 +79,7 @@ function E.details(r)
   add(d, "folder: " .. r.dir, "dim")
   if r.version or r.author then add(d, "version " .. (r.version or "?") .. (r.author and (" · by " .. r.author) or ""), "dim") end
   if r.power == "full" then add(d, "power: full (through the bridge it may run any Lua inside Needle)") end
+  if r.power == "limited" then add(d, "power: limited (its own folder only, no programs, can't reach other extensions)") end
   if r.load_ms then add(d, "loaded in " .. r.load_ms .. " ms at " .. when(r.loaded_at), "dim") end
   add(d, "")
 
@@ -111,6 +112,22 @@ function E.details(r)
       local k = needle.commands.keys_for(c.name)
       add(d, c.name .. (k ~= "" and ("   [" .. k .. "]") or "") .. "  " .. c.about)
     end
+    add(d, "")
+  end
+  local sv = needle.services.of(r.name)
+  local hidden = {}
+  for _, h in ipairs(needle.commands.hidden) do if h.owner == r.name then hidden[#hidden + 1] = h.keys .. (h.command and (" from " .. h.command) or "") end end
+  local docks = 0
+  for _, dk in ipairs(needle.views.docks) do if dk.owner == r.name or dk.view.owner == r.name then docks = docks + 1 end end
+  if sv.timers > 0 or #sv.watches > 0 or sv.glass or sv.animating or #hidden > 0 or docks > 0 then
+    add(d, "WHAT ELSE IT HAS", "head")
+    if sv.timers > 0 then add(d, sv.timers .. " timer(s) running") end
+    for _, w in ipairs(sv.watches) do add(d, "watching " .. w) end
+    if sv.glass then add(d, "a layer of the glass") end
+    if sv.animating then add(d, "asks for a frame every frame (animating)") end
+    if docks > 0 then add(d, docks .. " docked panel(s)") end
+    for _, h in ipairs(hidden) do add(d, "took the key " .. h .. " away") end
+    add(d, "(all of it goes when it's turned off)", "dim")
     add(d, "")
   end
   local sets = needle.settings.of(r.name)

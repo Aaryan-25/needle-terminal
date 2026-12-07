@@ -67,6 +67,7 @@ src/                 the C core: only what Lua can't do itself
 ├── letters.c        fonts: TTF → letters on the canvas, a fallback font for missing letters, shaping (HarfBuzz)
 ├── glass.c          the canvas → the screen: through a GPU shader ("the glass") or plain SDL drawing
 ├── programs.c       starting programs and talking to them through pipes, never waiting
+├── watch.c          telling Lua when files change on disk (inotify)
 └── door.c           the door to Lua: every C function Lua can call, in the table `nc`
 lua/                 Needle itself, in Lua: everything an extension can change
 ├── start.lua        builds the `needle` table, loads extensions, and needle_event (all events arrive here)
@@ -75,7 +76,9 @@ lua/                 Needle itself, in Lua: everything an extension can change
 ├── settings.lua     every setting, saved in ~/.config/needle/settings.txt
 ├── commands.lua     commands and keys
 ├── look.lua         the font and colours (black paper, white letters)
-├── views.lua        views, the layout, overlays, who gets the keys and the mouse
+├── views.lua        views, docks, the layout, overlays, who gets the keys and the mouse
+├── services.lua     timers, file watching, glass layers, animating: taken back when an extension is off
+├── sandbox.lua      power: limited, the fenced world for Lua extensions
 ├── doc.lua          a document: lines, cursor, selection, undo, open and save
 ├── docview.lua      the page: drawing a document, and the notepad's keys
 ├── line.lua         the bottom line: say, ask, the status
@@ -99,7 +102,7 @@ what Needle can't see).
 | what a key does | an extension: `needle.key(...)` (Needle's own: `docview.lua`, `basics.lua`) |
 | how a line is drawn, the cursor, the margin | touch points `page.draw_line`, `page.draw_cursor`, `page.margin` (`docview.lua`) |
 | panels, where views go | `needle.dock`, touch point `layout` (`views.lua`) |
-| the whole screen's look (a CRT) | `nc.glass` (`glass.c`) |
+| the whole screen's look (a CRT) | `needle.glass`, a layer of the glass (`glass.c`) |
 | how extensions load, fail, turn off | `lua/extensions.lua` |
 | what a program extension can say | `lua/bridge.lua` |
 | a new C function for Lua | `src/door.c` |

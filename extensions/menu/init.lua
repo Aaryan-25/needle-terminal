@@ -233,7 +233,9 @@ needle.after("doc.save", function(ok, doc)
   if not ok or not ext.get("reload_on_save") or not doc.path then return end
   if needle.bridge.calling then return end           -- saved by a program extension: never reloads code
   for _, r in ipairs(needle.extensions.list) do
-    if r.name ~= ext.name and r.status ~= "off" and doc.path:sub(1, #r.dir + 1) == r.dir .. "/" then
+    -- (never while it's loading, nor for a save it made itself: that would reload it forever)
+    if r.name ~= ext.name and r.status ~= "off" and r.status ~= "loading" and needle.touch.caller ~= r.name
+       and doc.path:sub(1, #r.dir + 1) == r.dir .. "/" then
       local on = needle.extensions.reload(r.name)
       needle.say(on and ("Reloaded " .. r.name .. ": it's on") or ("Reloaded " .. r.name .. ": " .. r.status .. ", " .. tostring(r.why) .. " (Ctrl+E)"), 6)
     end

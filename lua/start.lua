@@ -6,7 +6,8 @@
 --   settings.lua   needle.setting(name), needle.set(name, value), needle.settings.define(…)
 --   commands.lua   needle.command(name, about, fn, when), needle.key(keys, name), needle.run(name)
 --   look.lua       needle.look: the font and colours
---   views.lua      needle.View, needle.overlay(v), needle.close_overlay(v), needle.focus
+--   views.lua      needle.View, needle.overlay(v), needle.close_overlay(v), needle.focus, needle.dock(v, side, size)
+--   services.lua   needle.later / every (timers), needle.watch (files), needle.glass (a glass layer), needle.animate
 --   doc.lua        needle.Doc: a document
 --   docview.lua    needle.DocView, needle.main: the page, and the notepad's keys
 --   line.lua       needle.line, needle.say(words), needle.ask{…}
@@ -35,18 +36,11 @@ needle.settings, needle.setting, needle.set = settings, settings.get, settings.s
 
 local commands = require "commands"
 needle.commands, needle.command, needle.key, needle.run = commands, commands.add, commands.bind, commands.run
+needle.unkey = commands.unbind
 
 -- wake_in(seconds): "tick me again by then" (the loop otherwise sleeps up to half a second between ticks)
 local wake_at = math.huge
 function needle.wake_in(seconds) wake_at = math.min(wake_at, nc.time() + seconds) end
-
--- needle.animate(true): "draw every frame, I'm moving something" (a clock, a CRT's flicker). Each extension
--- asks for itself; frames keep coming while anyone still wants them, and stop when its extension is turned off.
-needle.animating = {}
-function needle.animate(on)
-  needle.animating[touch.owner] = on and true or nil
-  nc.frames(next(needle.animating) ~= nil)
-end
 
 needle.look = require "look"
 needle.look.apply()
@@ -55,6 +49,11 @@ local views = require "views"
 needle.views, needle.View, needle.overlay, needle.close_overlay = views, views.View, views.overlay, views.close_overlay
 needle.dock, needle.undock = views.dock, views.undock
 
+local services = require "services"
+needle.services = services
+needle.later, needle.every, needle.watch = services.later, services.every, services.watch
+needle.glass, needle.animate = services.glass, services.animate
+
 needle.Doc = require "doc"
 needle.DocView = require "docview"
 needle.main = needle.DocView:new()
@@ -62,6 +61,7 @@ needle.focus = needle.main
 needle.line = (require "line"):new()
 require "basics"
 needle.bridge = require "bridge"
+needle.sandbox = require "sandbox"
 needle.extensions = require "extensions"
 
 touch.signal("start", "Needle has started: every extension is loaded and the files are open.")

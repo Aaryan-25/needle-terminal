@@ -164,6 +164,14 @@ end
 function touch.call(name, ...)
   local p = point(name)
   p.calls = p.calls + 1
+  local caller_before = touch.caller
+  touch.caller = touch.owner                             -- who asked for it (hooks run as their own owners)
+  local results = table.pack(touch.call_inner(p, ...))
+  touch.caller = caller_before                           -- (after an error it stays: each call sets its own anyway)
+  return table.unpack(results, 1, results.n)
+end
+
+function touch.call_inner(p, ...)
   for _, h in ipairs(p.before) do
     local r = run_hook(h, ...)
     if r[1] and r[2] == STOP then return table.unpack(r, 3, r.n) end

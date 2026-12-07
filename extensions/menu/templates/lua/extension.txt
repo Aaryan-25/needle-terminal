@@ -5,3 +5,4 @@ kind: lua
 run: init.lua
 version: 1
 # needs: other-extension, another-one     (they load first; if one is off, this one waits)
+# power: limited     (fenced: only its own folder, no programs, can't reach other extensions)

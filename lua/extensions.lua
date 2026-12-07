@@ -6,6 +6,7 @@
 --   ~/.config/needle/extensions/NAME/  yours (one with the same name as a built-in one replaces it)
 -- Each is a folder with an `extension.txt` (see docs/EXTENSIONS.md) and its code:
 --   kind: lua       Needle runs `run` (default init.lua) inside itself, with the same power as its own code
+--                   (or, with `power: limited`, in a fenced world: lua/sandbox.lua)
 --   kind: program   Needle starts `run` (any command: "python3 main.py", "./main.sh", "mask run cage -- …")
 --                   and talks to it through the bridge (lua/bridge.lua)
 --
@@ -89,9 +90,12 @@ function ext.read_about(dir, folder_name)
       a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "needs Needle " .. a.needle .. " or newer (this is " .. needle.version .. ")" }
     end
   end
-  if a.power ~= "normal" and a.power ~= "full" then
-    a.problems[#a.problems + 1] = { where = "extension.txt", text = "power must be normal or full (using normal)" }
+  if a.power ~= "normal" and a.power ~= "full" and a.power ~= "limited" then
+    a.problems[#a.problems + 1] = { where = "extension.txt", text = "power must be limited, normal or full (using normal)" }
     a.power = "normal"
+  end
+  if a.power == "limited" and a.kind ~= "lua" then
+    a.problems[#a.problems + 1] = { where = "extension.txt", text = "power: limited is for Lua extensions (a program's own fence is a cage)" }
   end
   return a
 end
@@ -196,7 +200,8 @@ function ext.clean(rec)
   touch.forget_owner(rec.name)                           -- touch points it made stop running its code
   commands.remove_owner(rec.name)                        -- (commands it replaced come back)
   needle.views.remove_owner(rec.name)
-  if needle.animating[rec.name] then needle.animating[rec.name] = nil; nc.frames(next(needle.animating) ~= nil) end
+  needle.services.remove_owner(rec.name)                 -- its timers, watches, glass layer, animation
+  needle.sandbox.forget(rec.name)
   if needle.bridge then
     needle.bridge.stop(rec)
     needle.bridge.remove_owner(rec.name)                 -- calls it gave programs
@@ -233,7 +238,9 @@ local function load_one(rec)
   local t0 = nc.time()
   if rec.kind == "lua" then
     local file = rec.dir .. "/" .. rec.run
-    local chunk, why = loadfile(file, "t")
+    local env = rec.power == "limited" and needle.sandbox.world(rec) or nil   -- power: limited: its own little world
+    local chunk, why
+    if env then chunk, why = loadfile(file, "t", env) else chunk, why = loadfile(file, "t") end   -- (a nil env would mean none)
     if not chunk then                                    -- a mistake in the writing itself (a syntax error)
       local where, text = journal.split_error(why)
       journal.add("error", rec.name, text, where)

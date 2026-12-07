@@ -2,6 +2,7 @@
 --
 --   needle.command(name, about, fn [, when])   when: a function that says if it can run right now
 --   needle.key("ctrl+s", "save")               a key for a command (the newest key binding wins)
+--   needle.unkey("ctrl+s" [, "save"])          take a key away (back when the extension that did it is off)
 --   needle.run("save", …)                      run a command by its name
 -- Key names: "ctrl+", "alt+", "super+", "shift+" (in that order) then the key: "a", "f5", "return", "escape",
 -- "tab", "backspace", "delete", "left", "pagedown", "home", "space", "keypad-enter" … The extension menu shows the
@@ -13,7 +14,8 @@
 local touch = require "touch"
 local journal = require "journal"
 
-local commands = { list = {}, keys = {} }    -- keys["ctrl+s"] = { {command=, owner=}, … } newest first
+local commands = { list = {}, keys = {}, hidden = {} }    -- keys["ctrl+s"] = { {command=, owner=}, … } newest first
+-- hidden: keys an extension took away (needle.unkey): { {keys=, command= or nil (all), owner=}, … }
 
 -- A command can be replaced by another extension; the one it replaced is kept underneath, and comes back
 -- when the replacer is turned off.
@@ -32,6 +34,20 @@ function commands.bind(keys, name)
   table.insert(list, 1, { command = name, owner = touch.owner, keys = keys })
   commands.keys[keys] = list
 end
+
+-- needle.unkey(keys [, command]): take a key away from a command (or from every command, if none is named),
+-- even one Needle or another extension bound. It isn't deleted, just hidden: when the extension that hid it is
+-- turned off, the key works again. (A shortcut-keys manager: unkey the old, needle.key the new.)
+function commands.unbind(keys, name)
+  commands.hidden[#commands.hidden + 1] = { keys = keys, command = name, owner = touch.owner }
+end
+local function is_hidden(b)
+  for _, h in ipairs(commands.hidden) do
+    if h.keys == b.keys and (h.command == nil or h.command == b.command) and h.owner ~= b.owner then return true end
+  end
+  return false
+end
+commands.is_hidden = is_hidden
 
 -- can this command run right now?
 function commands.ready(c)
@@ -54,7 +70,7 @@ end, { args = "name, …", answer = "whatever the command answers" })
 touch.action("key", "A key was pressed: runs the command bound to it, if it can run now.", function(keys, repeating)
   for _, b in ipairs(commands.keys[keys] or {}) do
     local c = commands.list[b.command]
-    if c and commands.ready(c) then commands.run(b.command) return true end
+    if c and not is_hidden(b) and commands.ready(c) then commands.run(b.command) return true end
   end
   return false
 end, { args = "keys (\"ctrl+s\"), repeating (true while held down)", answer = "true when a command ran" })
@@ -63,7 +79,7 @@ end, { args = "keys (\"ctrl+s\"), repeating (true while held down)", answer = "t
 function commands.keys_for(name)
   local out = {}
   for keys, list in pairs(commands.keys) do
-    for _, b in ipairs(list) do if b.command == name then out[#out + 1] = keys end end
+    for _, b in ipairs(list) do if b.command == name and not is_hidden(b) then out[#out + 1] = keys end end
   end
   table.sort(out)
   return table.concat(out, ", ")
@@ -86,6 +102,7 @@ function commands.remove_owner(owner)
     for i = #list, 1, -1 do if list[i].owner == owner then table.remove(list, i) end end
     if #list == 0 then commands.keys[keys] = nil end
   end
+  for i = #commands.hidden, 1, -1 do if commands.hidden[i].owner == owner then table.remove(commands.hidden, i) end end
 end
 
 function commands.of(owner)
