@@ -1,7 +1,7 @@
 # Planned extensions
 
-Your ideas for Needle's extensions, kept here so none is lost. None is built yet (what comes with Needle today:
-menu, bridge, word-editing, command-palette, position). Each one is an ordinary extension, built and turned off the
+Your ideas for Needle's extensions, kept here so none is lost. Built so far: **panels**. (Also coming with
+Needle: menu, bridge, word-editing, command-palette, position.) Each one is an ordinary extension, built and turned off the
 same way as any other, and follows docs/EXTENSIONS.md.
 
 "Must" means it's needed before Needle is comfortable to use every day; "later" means it waits for those.
@@ -10,7 +10,7 @@ same way as any other, and follows docs/EXTENSIONS.md.
 |---|---|---|---|---|
 | 1 | **Extension manager** | Extension manager with in-extension settings | `needle.extensions`, `needle.settings.list`, an overlay | must |
 | 2 | **Start dashboard** | A game-like menu or dashboard on the start screen, like Neovim's: basic navigation, user friendly, beginner friendly | overlay on `start`, commands | must |
-| 3 | **Panels** | Panels on the right, like Claude opens files on the right while making itself smaller; sizes for them, minimising | `needle.dock` (size 0 = minimised), dragging | must |
+| 3 | **Panels** ✓ built | Panels on the right, like Claude opens files on the right while making itself smaller; sizes for them, minimising | `needle.dock`, dragging; gives `needle.panels` to other extensions | must, **done** |
 | 4 | **Folder tree** | A folder system like in VS Code | a docked view, `nc.list`, `needle.watch`, `needle.open` | must |
 | 5 | **Code editor basics** | Common code editor extensions | `page.margin`, `page.draw_margin`, `page.draw_line`, `before("doc.insert")` | must |
 | 6 | **Shortcut-keys manager** | Shortcut-keys manager | `needle.commands.keys`, `needle.unkey`, `needle.key` | must |
@@ -24,7 +24,7 @@ same way as any other, and follows docs/EXTENSIONS.md.
 | 14 | **Tiny screens / Raspberry Pi** | (asked: can the port be an extension?) | `NEEDLE_SIZE`, `nc.window_size`, `nc.pixels` sent to the display | later |
 
 ## Order for the "must" ones
-1. **Panels (3)** first: the folder tree (4), and later the live view, browser and docs opener, all sit in them.
+1. ~~**Panels (3)**~~ done: the folder tree (4), and later the live view, browser and docs opener, sit in them.
 2. **Folder tree (4)** and **code editor basics (5)**: with these, Needle is a usable code editor.
 3. **Extension manager (1)**: settings get changed in Needle, not in settings.txt.
 4. **Start dashboard (2)** and **shortcut-keys manager (6)**: friendly for beginners, yours to shape.

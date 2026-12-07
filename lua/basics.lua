@@ -9,6 +9,12 @@ local Doc = require "doc"
 
 needle.docs = {}
 
+-- the document of the page that has the keyboard (a second page in a panel, say), else the main page's
+function needle.current_doc()
+  local f = needle.focus
+  return (f and f.doc) or needle.main.doc
+end
+
 function needle.show(doc)
   local known = false
   for _, d in ipairs(needle.docs) do if d == doc then known = true end end
@@ -54,7 +60,7 @@ local function ask_path(label, start, done)
   end }
 end
 local function here()
-  local d = needle.main.doc
+  local d = needle.current_doc()
   return d.path and (folder_of(d.path) .. "/") or ((os.getenv("PWD") or nc.home) .. "/")
 end
 
@@ -79,8 +85,8 @@ local function save(doc, after)
   if ok then needle.say("Saved " .. doc.path); if after then after() end
   else needle.say("Couldn't save: " .. tostring(why)) end
 end
-needle.command("save", "Saves the page.", function() save(needle.main.doc) end, free)
-needle.command("save-as", "Saves the page under a new name.", function() save_as(needle.main.doc) end, free)
+needle.command("save", "Saves the page that has the keyboard.", function() save(needle.current_doc()) end, free)
+needle.command("save-as", "Saves the page that has the keyboard under a new name.", function() save_as(needle.current_doc()) end, free)
 
 -- quit: if something isn't saved, ask first
 touch.action("quit", "Closes Needle (asks first if something isn't saved).", function()

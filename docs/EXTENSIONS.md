@@ -37,6 +37,8 @@ same name replaces it. They are:
 - **word-editing**: Ctrl+←/→, Ctrl+Backspace/Delete, double and triple click, Home to the first word
 - **command-palette**: Ctrl+Shift+P runs any command by its name
 - **position**: line and column on the bottom line (a `power: limited` extension: a small example of one)
+- **panels**: the area on the right; other extensions show their views there with
+  `needle.panels.add{ title = "Files", view = my_view }` (tabs, resizing and minimising come free)
 
 ## Your first extension in five minutes
 
@@ -439,8 +441,7 @@ How the extensions planned for Needle fit in (none of these is built yet):
   `needle.open`
 - **media and document opener**: replace `open` for pictures (`nc.picture`) and documents (a program that turns
   PDF/DOCX into text or pictures)
-- **panels on the right** (sizes, minimising): `needle.dock` (its `size`, 0 to minimise), drag its edge (the
-  view keeps the mouse while dragging), keep each panel's size in a setting
+- **panels on the right** (sizes, minimising): built, as the `panels` extension (`needle.panels.add`)
 - **a browser opened by a command**: in its own window, a program extension; inside Needle, a program extension
   that runs a headless browser (Chromium's DevTools screencast) and streams its picture into a panel
   (`picture` or `pixels`), sending back the panel's clicks, keys and letters

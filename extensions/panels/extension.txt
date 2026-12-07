@@ -1,0 +1,8 @@
+# Panels: the area on the right where extensions show things (and where you can open a second file).
+name: panels
+about: Panels on the right, like Claude opening a file beside the chat: the page gets smaller, panels sit side by side as tabs, drag the edge to resize, minimise to a strip. Other extensions put their views here.
+kind: lua
+run: init.lua
+version: 1
+author: Needle
+key: ctrl+alt+o
