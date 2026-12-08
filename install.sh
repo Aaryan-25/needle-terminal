@@ -9,6 +9,9 @@ set -e
 
 REPO=https://github.com/Aaryan-25/needle-terminal
 SRC="${NEEDLE_SRC:-$HOME/.local/src/needle-terminal}"
+# run from inside a copy of Needle (git clone, then sh install.sh): use that copy
+HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+if [ -z "$NEEDLE_SRC" ] && [ -f "$HERE/lua/start.lua" ] && [ -f "$HERE/Makefile" ]; then SRC="$HERE"; fi
 PREFIX="${PREFIX:-$HOME/.local}"
 ALL=no
 [ "$1" = "--all" ] && ALL=yes
@@ -54,7 +57,7 @@ fi
 # ------------------------------------------------------------------ the code: get it, or bring it up to date
 if [ -d "$SRC/.git" ]; then
   say "Updating Needle in $SRC"
-  git -C "$SRC" pull --ff-only
+  git -C "$SRC" pull --ff-only || echo "(couldn't update it: building what's there)"
 else
   say "Getting Needle into $SRC"
   mkdir -p "$(dirname "$SRC")"
