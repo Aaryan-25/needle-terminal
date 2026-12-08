@@ -23,6 +23,16 @@ function commands.add(name, about, fn, when)
   require("explain").check("needle.command", "name, about, fn [, when]",
     { { "string", "name" }, { "string|nil", "about" }, { "function", "fn" }, { "function|nil", "when" } }, name, about, fn, when)
   local old = commands.list[name]
+  -- taking over another extension's command (or Needle's: save, quit …) needs full trust, like replacing a core
+  -- point: a limited Lua extension or a program without power: full makes its own commands only
+  if old and old.owner ~= touch.owner and needle.extensions then
+    local rec = needle.extensions.by_name[touch.owner]
+    local fenced = (needle.sandbox and needle.sandbox.limited[touch.owner]) or (rec and rec.kind == "program" and rec.power ~= "full")
+    if fenced then
+      error("needle.command: \"" .. name .. "\" is " .. old.owner .. "'s; " .. touch.owner ..
+            " can't take it over without power: full (name yours \"" .. touch.owner .. ":…\")", 2)
+    end
+  end
   if old and old.owner ~= touch.owner then
     journal.add("info", touch.owner, "replaces the command \"" .. name .. "\" (it was " .. old.owner .. "'s)")
   end

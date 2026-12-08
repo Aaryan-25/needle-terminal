@@ -136,7 +136,9 @@ vcmd("switch", "Turns the chosen extension on or off.", "space", function()
   if g.rec.name == ext.name then return needle.say("This is the manager itself") end
   if g.rec.status == "on" then E.turn_off(g.rec.name); needle.say(g.rec.name .. " is off")
   else
-    local on = E.turn_on(g.rec.name)
+    local asks = E.asks(g.rec)
+    local on = E.turn_on(g.rec.name, true)                -- (you turned it on: what it asks for is allowed)
+    if on and asks ~= "" then needle.journal.add("info", g.rec.name, "you allowed it: " .. asks) end
     needle.say(on and (g.rec.name .. " is on") or (g.rec.name .. ": " .. g.rec.status .. ", " .. tostring(g.rec.why)), 6)
   end
 end)

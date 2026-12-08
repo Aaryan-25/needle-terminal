@@ -110,8 +110,24 @@ test.check(test.journal_has("saved"), "the journal says so")
 test.draw(); test.save_picture("/tmp/shot.ppm")         -- draw, and keep a picture of the screen
 ```
 
-`test.click(x, y)`, `test.wait(seconds [, until_fn])` and `test.extension(name)` are there too
-(`lua/testing.lua`). Needle's own tests are in `tests/`: `make test` runs them all.
+Everything `test` has:
+
+```
+test.key("ctrl+s")              press keys (then one tick)        test.type("words\nmore")   type (\n is Return)
+test.click(x, y [, clicks])     click at a place on the screen    test.draw()                 draw once
+test.wait(seconds [, until_fn]) let time pass (programs run, timers fire); with until_fn: stop as soon as it's
+                                true, and give back whether it became true
+test.check(ok, "what")          one check: a fail is printed, and Needle ends with 1
+test.journal_has("words")       true if any journal line contains those words (a part of a line is enough)
+test.extension(name)            its record: .status ("on", "off", "failed", "waiting"), .why, .problems, .kind
+test.marks(name [, doc])        what a program marked: { l, c1, c2, how, colour } (or { l, margin, colour })
+test.panel(name, panel)         what a program drew in a panel: its ops ("clear #000", "text 4 4 #fff hi" …)
+test.save_picture(path)         the screen as a PPM picture
+```
+
+Where things are on the screen: `needle.views.areas` is a list of `{ view, x, y, w, h }` (each view, and the
+rectangle it was given at the last draw; a program's panel has `view.pname`, its name). Needle's own tests are
+in `tests/`: `make test` runs them all.
 
 ## extension.txt
 
@@ -225,6 +241,9 @@ needle.replace("doc.save", function(original, doc, path)
 end)
 ```
 
+A before-hook that stops something answers in its place: for a save, `return needle.STOP, false, "why"` makes
+the save fail with that reason (the bottom line says "Couldn't save: why"), just as a failed save would.
+
 - a **signal** is news: `doc.changed`, `tick`, `start`, `setting.changed` … Listen with
   `needle.on("doc.changed", function(doc) … end)`. `on` works on actions too (after they happened).
 
@@ -268,6 +287,10 @@ documents   needle.main.doc (the page's document)             needle.open(path) 
             needle.DocView.move_commands(move, "key")   (move:NAME and select:NAME, Shift selects)
             doc.lines, doc.l, doc.c (the cursor), doc:insert(t), doc:remove(l1,c1,l2,c2), doc:selection(),
             doc:selected_text(), doc:set_cursor(l,c[,select]), doc:move("word-right"), doc:undo(), doc:save()
+            undo: changes of the same kind less than 0.8 s apart are one step (typing a word is one undo);
+            doc:together(fn) makes everything fn changes one step; doc.break_group = true starts a new one
+panels      needle.panels.add{ title =, view = } → the panel (its view gets the panel's rectangle; the panels
+            extension keeps the width, panels.width, and the user resizes it)
 screen      needle.View:extend()  needle.overlay(v)  needle.close_overlay(v)  needle.focus  needle.views.focus(v)
             needle.look.font  needle.look.text / background / dim / selection / cursor
 the rest    needle.journal.add(kind, who, text)   needle.extensions (list, by_name, turn_on/off, reload)
@@ -438,6 +461,14 @@ cursor-look <bar|block|underline|usual> [colour]
 panel-close <name>
 bye
 ```
+
+**Documents, places and arguments.** A document is named by its path; a page with no file yet is `(new page)`,
+and `""` (or `(new page)`) in a line that names one means the page shown. Lines and columns count from 1;
+columns count bytes of the line (UTF-8), and a span `<from> <to>` covers from `<from>` up to, not including,
+`<to>`. In `event` and `ask` lines, a touch point's arguments arrive as words: a document becomes its path, a
+view or table becomes `key=value key=value …` (in values `\s` is a space, `\n` a line break, `\\` a backslash;
+`ext.fields(word)` reads it back), `true`/`false` and numbers as they are. docs/REFERENCE.md lists every touch
+point with its arguments.
 
 **Stopping and replacing.** After `before <point>`, Needle sends `ask <id> before <point> <args…>` each time it
 happens and waits for `answer <id> go` or `answer <id> stop [answers…]`. After `replace <point>`, it sends

@@ -46,7 +46,7 @@ check: needle
 install: needle
 	install -Dm755 needle $(DESTDIR)$(PREFIX)/bin/needle
 	mkdir -p $(DESTDIR)$(PREFIX)/share/needle
-	cp -r lua extensions docs fonts $(DESTDIR)$(PREFIX)/share/needle/
+	cp -r lua extensions docs fonts sdk $(DESTDIR)$(PREFIX)/share/needle/
 
 clean:
 	rm -f needle vendor/lua/*.o

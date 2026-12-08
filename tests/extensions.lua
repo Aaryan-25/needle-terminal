@@ -10,7 +10,7 @@ local function make(name, about_lines, code, file)
   write(home .. name .. "/extension.txt", "name: " .. name .. "\n" .. (about_lines or ""))
   if code then write(home .. name .. "/" .. (file or "init.lua"), code) end
   E.find_new()
-  E.turn_on(name)
+  E.turn_on(name, true)                -- (as the manager does: you allow what it asks for)
   return E.by_name[name]
 end
 

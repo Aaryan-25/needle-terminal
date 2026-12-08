@@ -150,7 +150,7 @@ end
 bridge.target_doc = nil
 local function doc() return bridge.target_doc or needle.main.doc end
 local function doc_named(name)
-  if name == "" then return needle.main.doc end
+  if name == "" or (name == "(new page)" and not needle.main.doc.path) then return needle.main.doc end
   for _, d in ipairs(needle.docs) do if plain(d) == name then return d end end
 end
 bridge.add("docs", "→ every open document (its path, or \"(new page)\"); the page shown first", function()
@@ -635,7 +635,10 @@ function bridge.wall_for(rec)
     return nil, "no wall: install bubblewrap (bwrap) for one"
   end
   local data = nc.config_dir .. "/data/" .. rec.name
-  local argv = { "bwrap", "--die-with-parent", "--unshare-all", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp" }
+  -- --clearenv: it gets only the environment below (no tokens or keys from yours); --new-session: no way to
+  -- type into the terminal Needle started from
+  local argv = { "bwrap", "--die-with-parent", "--new-session", "--unshare-all", "--clearenv",
+                 "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp" }
   local function add(...) for _, x in ipairs { ... } do argv[#argv + 1] = x end end
   if rec.reads == "everything" then add("--ro-bind", "/", "/")
   else
@@ -645,13 +648,22 @@ function bridge.wall_for(rec)
     if rec.reads == "home" and nc.home then add("--ro-bind", nc.home, nc.home) end
   end
   add("--tmpfs", "/tmp")                                 -- (after the binds: an empty /tmp even with reads: everything)
-  add("--bind", rec.dir, rec.dir, "--bind", data, data)
+  -- its own folder: read-only (its code and extension.txt can't be changed from inside, so it can't give itself
+  -- more power); it writes in its data folder
+  add("--ro-bind", rec.dir, rec.dir, "--bind", data, data)
   if nc.info(nc.data_dir .. "/sdk") then add("--ro-bind", nc.data_dir .. "/sdk", nc.data_dir .. "/sdk") end   -- the helpers
-  if rec.walled_lua then add("--ro-bind", nc.data_dir .. "/needle", nc.data_dir .. "/needle") end   -- needle --host
+  if rec.walled_lua then local bin = needle.extensions.needle_binary(); add("--ro-bind", bin, bin) end   -- needle --host
   if rec.network == "yes" then add("--share-net") end
-  add("--setenv", "HOME", data, "--chdir", rec.dir, "--")
+  add("--setenv", "HOME", data, "--setenv", "PATH", os.getenv("PATH") or "/usr/bin:/bin",
+      "--setenv", "LANG", os.getenv("LANG") or "C.UTF-8")
+  if rec.network == "yes" then                          -- (a proxy, if yours goes through one)
+    for _, v in ipairs { "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "CURL_CA_BUNDLE" } do
+      if os.getenv(v) then add("--setenv", v, os.getenv(v)) end
+    end
+  end
+  add("--chdir", rec.dir, "--")
   local what = "a wall: sees " .. (rec.reads == "everything" and "every file (read-only)" or rec.reads == "home" and "your home (read-only)" or "only its own folders") ..
-    ", writes only its own folders, network " .. (rec.network == "yes" and "yes" or "no")
+    ", writes only its data folder, network " .. (rec.network == "yes" and "yes" or "no") .. ", none of your environment"
   return argv, what
 end
 
@@ -661,15 +673,21 @@ function bridge.start(rec)
   local wall, what = bridge.wall_for(rec)
   if wall == false then return false, what end
   rec.wall = what
-  local argv = wall or {}
+  local env = { "NEEDLE=1", "NEEDLE_EXTENSION=" .. rec.name, "NEEDLE_PROTOCOL=" .. bridge.PROTOCOL,
+                "NEEDLE_DATA=" .. nc.config_dir .. "/data/" .. rec.name,      -- a folder of its own, for what it keeps
+                "NEEDLE_SDK=" .. nc.data_dir .. "/sdk",                         -- the helper libraries (sdk/python/needle.py …)
+                "PYTHONPATH=" .. nc.data_dir .. "/sdk/python",
+                "LUA_PATH=" .. nc.data_dir .. "/sdk/lua/?.lua;;" }
+  local argv = {}
+  if wall then                                          -- inside a wall its environment is only these (--clearenv)
+    local cut = #wall                                   -- (they go before the "--" that ends bwrap's own words)
+    for i = 1, cut - 1 do argv[#argv + 1] = wall[i] end
+    for _, e in ipairs(env) do local k, v = e:match("^([^=]+)=(.*)$"); argv[#argv + 1] = "--setenv"; argv[#argv + 1] = k; argv[#argv + 1] = v end
+    argv[#argv + 1] = "--"
+  end
   for _, x in ipairs { "sh", "-c", rec.run } do argv[#argv + 1] = x end
   journal.add("bridge", rec.name, "starting: " .. what)
-  local p, why = nc.run(argv, { folder = rec.dir,
-    env = { "NEEDLE=1", "NEEDLE_EXTENSION=" .. rec.name, "NEEDLE_PROTOCOL=" .. bridge.PROTOCOL,
-            "NEEDLE_DATA=" .. nc.config_dir .. "/data/" .. rec.name,      -- a folder of its own, for what it keeps
-            "NEEDLE_SDK=" .. nc.data_dir .. "/sdk",                         -- the helper libraries (sdk/python/needle.py …)
-            "PYTHONPATH=" .. nc.data_dir .. "/sdk/python" .. (os.getenv("PYTHONPATH") and (":" .. os.getenv("PYTHONPATH")) or ""),
-            "LUA_PATH=" .. nc.data_dir .. "/sdk/lua/?.lua;;" } })
+  local p, why = nc.run(argv, { folder = rec.dir, env = env })
   if not p then return false, "couldn't start `" .. rec.run .. "`: " .. tostring(why) end
   rec.program, rec.inbox, rec.err_inbox, rec.outbox, rec.sent, rec.heard = p, "", "", "", 0, 0
   rec.held, rec.panels, rec.waiting = {}, {}, nil

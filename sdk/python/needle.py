@@ -294,7 +294,7 @@ class _Ext:
                         self._send("answer", aid, "go")
                 elif how == "replace":
                     r = self._replace[point](*args) if point in self._replace else self.ORIGINAL
-                    if r == self.ORIGINAL: self._send("answer", aid, "original")
+                    if r is None or r == self.ORIGINAL: self._send("answer", aid, "original")   # (nothing: the usual way)
                     else: self._send("answer", aid, "done", *([_word(x) for x in r] if isinstance(r, (list, tuple)) else [_word(r)]))
                 elif how == "do":
                     r = self._actions[point](*args) if point in self._actions else None

@@ -127,7 +127,7 @@ function ext.read_about(dir, folder_name)
   if a.wall == "yes" and (a.kind or "lua") == "lua" then
     a.walled_lua = true
     a.kind = "program"
-    a.run = "'" .. nc.data_dir .. "/needle' --host '" .. (a.run or "init.lua") .. "'"
+    a.run = "'" .. ext.needle_binary() .. "' --host '" .. (a.run or "init.lua") .. "'"
   elseif a.wall ~= nil and a.wall ~= "yes" and a.wall ~= "no" then
     a.problems[#a.problems + 1] = { where = "extension.txt", text = "wall is yes or no" }
   end
@@ -158,6 +158,51 @@ local function write_off(off)
   table.sort(names)
   for _, n in ipairs(names) do f:write(n, "\n") end
   f:close()
+end
+
+-- the program that is Needle (for needle --host): the one running now, wherever it was installed
+function ext.needle_binary() return nc.real_path("/proc/self/exe") or (nc.data_dir .. "/needle") end
+
+-- ------------------------------------------------------------------ what you allowed
+-- One of yours that asks for more than an ordinary extension (power: full, network: yes, reads: home or
+-- everything) doesn't start until you allow it: turning it on in the manager (Space) is allowing it. What you
+-- allowed is kept in allowed.txt; if its extension.txt later asks for more (it changed it itself, say), it
+-- stops and waits for you again.
+local allowed_file = nc.config_dir .. "/allowed.txt"
+function ext.asks(rec)
+  local out = {}
+  if rec.origin ~= "yours" then return "" end           -- (the ones that come with Needle: you have them already)
+  if rec.power == "full" then out[#out + 1] = "power: full" end
+  if rec.network == "yes" then out[#out + 1] = "network: yes" end
+  if rec.reads == "home" or rec.reads == "everything" then out[#out + 1] = "reads: " .. rec.reads end
+  return table.concat(out, ", ")
+end
+local function read_allowed()
+  local a = {}
+  local f = io.open(allowed_file, "r")
+  if f then for line in f:lines() do local n, what = line:match("^([^\t]+)\t(.*)$"); if n then a[n] = what end end f:close() end
+  return a
+end
+function ext.allow(rec)
+  local a = read_allowed()
+  a[rec.name] = ext.asks(rec)
+  nc.make_folder(nc.config_dir)
+  local f = io.open(allowed_file, "w")
+  if not f then return end
+  f:write("# Extensions you allowed to have more (power, network, reads), and what they asked for then.\n")
+  for n, what in pairs(a) do if what ~= "" then f:write(n, "\t", what, "\n") end end
+  f:close()
+end
+local function allowed(rec)
+  local asks = ext.asks(rec)
+  if asks == "" then return true end
+  local had = read_allowed()[rec.name]
+  if had == nil then return false, asks end
+  for want in asks:gmatch("[^,]+") do                    -- everything it asks for now, you allowed before
+    want = want:gsub("^%s+", "")
+    if not (", " .. had .. ","):find(", " .. want .. ",", 1, true) then return false, asks end
+  end
+  return true
 end
 
 -- the settings written in its extension.txt: known (and changeable) even while it's off
@@ -278,6 +323,13 @@ end
 local load_one
 function load_one(rec)
   rec.status, rec.error, rec.where, rec.trace, rec.why = "loading", nil, nil, nil, nil
+  local ok_to, asks = allowed(rec)
+  if not ok_to then
+    rec.status = "off"
+    rec.why = "asks for " .. asks .. ": turn it on in the manager (Ctrl+Shift+X, Space) to allow that"
+    journal.add("off", rec.name, rec.why)
+    return
+  end
   for _, p in ipairs(rec.problems) do
     if p.fatal then
       journal.add("error", rec.name, p.text, p.where and (rec.dir .. "/" .. p.where))
@@ -427,9 +479,11 @@ function ext.turn_off(name)
   return true
 end
 
-function ext.turn_on(name)
+-- turn_on(name [, allow]): allow = you said so (the manager), so what it asks for is allowed too
+function ext.turn_on(name, allow)
   local rec = ext.by_name[name]
   if not rec then return false end
+  if allow then ext.allow(rec) end
   local off = read_off(); off[name] = nil; write_off(off)
   load_one(rec)
   if rec.status == "on" then wake_waiting(name) end

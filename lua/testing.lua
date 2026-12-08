@@ -38,6 +38,19 @@ function test.save_picture(path)
   f:close()
 end
 function test.extension(name) return needle.extensions.by_name[name] end
+-- what a program extension drew or marked, to check in a test:
+--   test.marks(name [, doc]) → its marks on a document ({ l, c1, c2, how, colour } or { l, margin, colour })
+--   test.panel(name, panel) → its panel's draw ops (the words it sent: "clear #000", "text 4 4 #fff hi" …)
+function test.marks(name, doc)
+  local r = needle.extensions.by_name[name]
+  local key = doc or needle.main.doc.path or "(new page)"
+  return r and r.marks and r.marks[key] or {}
+end
+function test.panel(name, panel)
+  local r = needle.extensions.by_name[name]
+  local p = r and r.panels and r.panels[panel]
+  return p and p.ops or {}
+end
 function test.journal_has(words)
   for _, e in ipairs(needle.journal.entries) do if e.text:find(words, 1, true) then return true end end
   return false

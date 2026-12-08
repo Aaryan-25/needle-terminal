@@ -7,7 +7,7 @@ for _, f in ipairs { "extension.txt", "main.py" } do
   local i = io.open(nc.data_dir .. "/tests/programs/talker/" .. f); local text = i:read("a"); i:close()
   local o = io.open(dest .. "/" .. f, "w"); o:write(text); o:close()
 end
-E.find_new(); E.turn_on("talker")
+E.find_new(); E.turn_on("talker", true)   -- (power: full: turning it on yourself allows it)
 local t = E.by_name.talker
 test.check(t.status == "on", "the program extension starts")
 test.wait(3, function() return needle.touch.points["talker.double"] and needle.touch.points["talker.double"].kind == "action" end)
@@ -69,11 +69,11 @@ test.check(needle.call("talker.double", 2) == nil, "turned off, its touch point 
 local cdir = nc.config_dir .. "/extensions/crasher"
 nc.make_folder(cdir)
 local cf = io.open(cdir .. "/extension.txt", "w"); cf:write("name: crasher\nkind: program\nrun: sh crash.sh\n"); cf:close()
-cf = io.open(cdir .. "/crash.sh", "w"); cf:write("echo started >> starts.txt\nexit 3\n"); cf:close()
+cf = io.open(cdir .. "/crash.sh", "w"); cf:write("echo started >> \"$NEEDLE_DATA/starts.txt\"\nexit 3\n"); cf:close()
 needle.set("bridge.restarts", 2)
 E.find_new(); E.turn_on("crasher")
 test.wait(8, function() return E.by_name.crasher.restarts == 3 and E.by_name.crasher.status == "failed" end)
-local sf = io.open(cdir .. "/starts.txt"); local starts = 0; for _ in sf:lines() do starts = starts + 1 end; sf:close()
+local sf = io.open(nc.config_dir .. "/data/crasher/starts.txt"); local starts = 0; for _ in sf:lines() do starts = starts + 1 end; sf:close()
 test.check(starts == 3, "a crashed program is started again (bridge.restarts = 2 → 3 starts, got " .. starts .. ")")
 test.check(test.journal_has("starting it again (1 of 2)"), "each start again is in the journal")
 needle.set("bridge.restarts", nil)

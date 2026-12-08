@@ -17,11 +17,18 @@
 local touch = require "touch"
 
 local Doc = {}
-Doc.__index = Doc
+-- a document's path is kept apart (so a power: limited extension can't point your next save somewhere else)
+local paths = setmetatable({}, { __mode = "k" })
+Doc.__index = function(t, k) if k == "path" then return paths[t] end return Doc[k] end
 -- an extension with power: limited can't put its own function in place of a document's (doc.save = …):
 -- that would run instead of Needle's, past every hook and fence
 Doc.__newindex = function(t, k, v)
   local who = touch.owner
+  if k == "path" then
+    if needle.sandbox and needle.sandbox.limited[who] then error("a document's path can't be changed by " .. tostring(who) .. " (power: limited)", 2) end
+    paths[t] = v
+    return
+  end
   if type(Doc[k]) == "function" and needle.sandbox and needle.sandbox.limited[who] then
     error("a document's " .. tostring(k) .. " can't be replaced by " .. tostring(who) .. " (power: limited)", 2)
   end
@@ -29,8 +36,9 @@ Doc.__newindex = function(t, k, v)
 end
 
 function Doc.new(path)
-  local d = setmetatable({ lines = { "" }, l = 1, c = 1, path = path, crlf = false,
+  local d = setmetatable({ lines = { "" }, l = 1, c = 1, crlf = false,
                            undo_list = {}, redo_list = {}, change = 0, saved_change = 0, want = nil }, Doc)
+  d.path = path
   return d
 end
 

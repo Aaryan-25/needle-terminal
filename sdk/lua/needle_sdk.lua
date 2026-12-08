@@ -164,15 +164,19 @@ local function handle(w)
       local id, how, point = w[2], w[3], w[4]
       local args = { table.unpack(w, 5) }
       if how == "before" then
-        local r = table.pack(befores[point] and befores[point](table.unpack(args)))
+        local r = table.pack()                           -- (not `f and f()`: that keeps only the first answer)
+        if befores[point] then r = table.pack(befores[point](table.unpack(args))) end
         if r[1] == ext.STOP then send("answer", id, "stop", answers(table.pack(table.unpack(r, 2, r.n))))
         else send("answer", id, "go") end
       elseif how == "replace" then
-        local r = table.pack(replaces[point] and replaces[point](table.unpack(args)))
+        local r = table.pack()
+        if replaces[point] then r = table.pack(replaces[point](table.unpack(args))) end
         if r.n == 0 or r[1] == ext.ORIGINAL then send("answer", id, "original")
         else send("answer", id, "done", answers(r)) end
       elseif how == "do" then
-        send("answer", id, "done", answers(table.pack(actions[point] and actions[point](table.unpack(args)))))
+        local r = table.pack()
+        if actions[point] then r = table.pack(actions[point](table.unpack(args))) end
+        send("answer", id, "done", answers(r))
       end
     elseif kind == "setting" then for _, fn in ipairs(changed) do fn(w[2], value(w[3] or "")) end
     elseif kind and kind:match("^panel%-") and panels[w[2]] then

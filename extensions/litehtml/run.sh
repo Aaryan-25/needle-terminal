@@ -7,7 +7,10 @@
 LITEHTML_COMMIT=8cf3cbb41b6e2fb39330547ddaa28c9e86cff795
 STB_COMMIT=6b5799bae8a1fe3792691ef4b72ae26434c3e799
 here=$(cd "$(dirname "$0")" && pwd)
-b="$here/build"
+# built already, next to it, and up to date: run that (its folder may be read-only inside its wall)
+if [ -x "$here/build/browser" ] && [ ! "$here/browser.cpp" -nt "$here/build/browser" ]; then exec "$here/build/browser"; fi
+# else it's built in its data folder (writable inside the wall)
+b="${NEEDLE_DATA:-$here}/build"
 set -e
 need() { command -v "$1" >/dev/null 2>&1 || { echo "litehtml needs \`$1\` (install it, then turn the extension off and on)" >&2; exit 1; }; }
 need git; need cmake; need curl; need fc-match
