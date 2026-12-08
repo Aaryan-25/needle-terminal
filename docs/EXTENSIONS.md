@@ -452,7 +452,7 @@ signal <name> <about>
 emit <name> <args…>
 panel <name> <left|right|top|bottom> <size>
 draw <name> <op> <op> …
-panel-keys <name> <keys…>
+panel-keys <name> <keys…>                 ("*" = every key but typing; "-ctrl+shift+*" leaves those to Needle)
 overlay <name>  ·  overlay-close <name>   (a view over the whole window; draw on it like a panel)
 mark <doc> <line> <col> <col> <underline|box|back> <colour>
 margin <doc> <line> <colour> <words>  ·  marks-clear <doc>     (doc: its path; "" for the page shown)
@@ -488,7 +488,8 @@ That's enough for a file tree, a preview, or a browser streaming its picture.
 The calls (`call 1 text` → `reply 1 ok <the words>`; `call 1 text doc=/x/y.py` for another open document):
 `text`, `path`, `selection`, `cursor`, `set_cursor`, `select`, `remove`, `insert`, `replace_all`, `docs`, `open`,
 `save`, `measure`, `ask` (a question on the bottom line, with choices), `command` (its own commands and Needle's),
-`setting`, `set` (its own settings), `commands`, and `lua` (needs `power: full`). docs/REFERENCE.md says what
+`setting`, `set` (its own settings), `commands`, `focus` (give one of its panels the keyboard, or the page),
+`focused`, `clipboard` (set it; reading it needs `power: full`), and `lua` (needs `power: full`). docs/REFERENCE.md says what
 each does; Ctrl+E → 4 lists them too, with any added by Lua extensions
 (`needle.bridge.add(name, about, function(rec, …) return answers end)`).
 
@@ -524,7 +525,9 @@ read-only to it), or run other extensions' commands.
 `wall: yes` in a Lua extension's extension.txt runs its init.lua in its own process (`needle --host`), inside
 the same bubblewrap wall as programs, with a `needle` shaped like the real one (`sdk/lua/host.lua` lists what it
 has: commands, keys, every kind of hook, settings, the page and documents, ask, panels, marks; not drawing with
-`nc` or hooks on every frame). Programs are always walled (when bubblewrap is installed).
+`nc` or hooks on every frame). Programs are always walled (when bubblewrap is installed), except one with
+`power: full` and `wall: no`, which runs as you (a terminal has to: it runs your shell). That one asks you
+first, even if it comes with Needle: it stays off until you turn it on in the manager (Space) and allow it.
 
 ## When something fails
 

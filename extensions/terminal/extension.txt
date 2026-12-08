@@ -1,0 +1,16 @@
+# A terminal: your shell in a panel at the bottom, or over the whole window.
+name: terminal
+about: Your shell in a panel at the bottom (Ctrl+`), or over the whole window (Ctrl+Shift+`). Ctrl+` again goes back to the page and back. Wheel: scroll back. Ctrl+Shift+C / Ctrl+Shift+V: copy (drag to select) and paste. It runs your shell as you, with no wall, so it asks you once in the manager (Space, then allow).
+kind: program
+run: python3 -u terminal.py
+version: 1
+author: Needle
+power: full
+wall: no
+key: ctrl+`
+setting: shell = | words | The shell to run ("" = your $SHELL, else /bin/sh).
+setting: height = 280 | whole number 60 to 3000 | The panel's height, in pixels.
+setting: scrollback = 5000 | whole number 0 to 100000 | Lines kept above the screen, for the wheel.
+setting: foreground = #d8d8d8 | colour | Letters.
+setting: background = #101014 | colour | Behind them.
+setting: cursor = #e8c060 | colour | The cursor.

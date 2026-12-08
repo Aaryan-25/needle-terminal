@@ -41,7 +41,8 @@ The pieces, all on `ext`:
       p.keys(*keys) · p.close() · @p.on_size(w, h) · @p.on_mouse(kind, x, y, button, clicks)
       @p.on_wheel(dx, dy) · @p.on_key(keys) · @p.on_text(letters)
   ext.every(seconds, fn) · ext.later(seconds, fn)   timers, while ext.run() runs
-  ext.watch(file_object, fn)               fn() when a file or pipe of yours has something to read
+  ext.watch(file_object, fn)               fn() when a file or pipe of yours has something to read (or a fd)
+  ext.unwatch(file_object)                 stop
   ext.fields("c=3 kind=insert text=hi") → {"c": 3, "kind": "insert", "text": "hi"}   (a change, as Needle sends it)
   ext.run()                                the loop: call it last
 Documents are named by their path ("" or None is the page shown).
@@ -264,6 +265,8 @@ class _Ext:
     def watch(self, file, fn):
         self._watches[file] = fn
         self._sel.register(file, selectors.EVENT_READ, fn)
+    def unwatch(self, file):
+        if self._watches.pop(file, None) is not None: self._sel.unregister(file)
 
     @staticmethod
     def fields(word):

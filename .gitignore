@@ -1,2 +1,4 @@
 needle
 *.o
+__pycache__/
+*.pyc

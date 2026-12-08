@@ -238,6 +238,19 @@ bridge.add("ask", "<question> [start text] [choices…]: ask on the bottom line 
     cancel = function() reply(false, "cancelled") end }
   return LATER
 end)
+bridge.add("clipboard", "[text]: put text on the clipboard; with none → what's there (reading it needs power: full)", function(rec, t)
+  if t ~= nil then nc.clipboard(t); return end
+  if rec.power ~= "full" then error("reading the clipboard needs power: full", 0) end
+  return nc.clipboard()
+end)
+bridge.add("focus", "[panel name]: give that panel (or overlay) of its own the keyboard; none → the page", function(rec, name)
+  local p = name and name ~= "" and rec.panels and rec.panels[name]
+  if name and name ~= "" and not p then error("it has no panel called " .. name, 0) end
+  needle.views.focus(p or needle.main)
+end)
+bridge.add("focused", "→ the name of its panel that has the keyboard, or nothing", function(rec)
+  for n, p in pairs(rec.panels or {}) do if needle.focus == p or needle.views.top() == p then return n end end
+end)
 bridge.add("lua", "<code>: run Lua inside Needle → what it returns (needs power: full)", function(rec, code)
   local fn, why = load(code, "=" .. rec.name .. " (bridge)", "t")
   if not fn then error(why) end
@@ -391,7 +404,8 @@ function handlers.emit(rec, name, ...) touch.emit(name, ...) end
 -- draw <name> <op> <op> …         what's in it, replacing what was there. Each op is one word (spaces inside):
 --     clear <colour>   rect <x> <y> <w> <h> <colour>   text <x> <y> <colour> <words…>
 --     picture <x> <y> <w> <h> <path>   pixels <x> <y> <w> <h> <base64 of w×h×4 bytes R G B A>
--- panel-keys <name> <keys…>       keys it wants while it has focus ("up down return")
+-- panel-keys <name> <keys…>       keys it wants while it has focus ("up down return"; "*" every key but typing,
+--                                 "-ctrl+shift+*" but not those)
 -- panel-close <name>
 -- Needle tells it: panel-size <name> <w> <h> · panel-mouse <name> <down/up/move> <x> <y> <button> <clicks>
 --                  panel-wheel <name> <dx> <dy> · panel-text <name> <letters> · panel-key <name> <keys>
@@ -589,18 +603,39 @@ end)
 
 handlers["panel-keys"] = function(rec, name, ...)
   local p = panel_of(rec, name)
-  if p then p.keys = {}; for _, k in ipairs { ... } do p.keys[k] = true end end
+  if p then
+    p.keys, p.not_keys = {}, {}
+    for _, k in ipairs { ... } do
+      if k:sub(1, 1) == "-" and #k > 1 then p.not_keys[#p.not_keys + 1] = k:sub(2) else p.keys[k] = true end
+    end
+  end
 end
 handlers["panel-close"] = function(rec, name)
   local p = panel_of(rec, name)
   if p then needle.undock(p); rec.panels[name] = nil; if needle.focus == p then needle.views.focus(needle.main) end end
 end
--- a focused program panel gets the keys it asked for (and nothing else is done with them)
+-- a focused program panel gets the keys it asked for (and nothing else is done with them). "*" = every key
+-- that isn't typing a letter (those come as panel-text), except the ones Needle keeps (Ctrl+Shift+Escape),
+-- keys bound to the program's own commands (so its own "leave" key still works), and ones it leaves to
+-- Needle with a "-": "-ctrl+," or "-ctrl+shift+*" (every key that starts so). Keys named exactly always win.
+local function not_for_panel(keys, p)
+  for _, n in ipairs(p.not_keys or {}) do                -- "-ctrl+," leaves that key to Needle; "-ctrl+shift+*" all of them
+    if n == keys or (n:sub(-1) == "*" and keys:sub(1, #n - 1) == n:sub(1, -2)) then return true end
+  end
+  local rec = p.rec
+  local k = keys:gsub("^shift%+", "")
+  if k == "space" or (utf8.len(k) == 1 and k ~= " ") then return true end   -- typing: it comes as panel-text
+  for _, b in ipairs(commands.keys[keys] or {}) do
+    local c = commands.list[b.command]
+    if c and c.owner == rec.name then return true end    -- its own command's key: the command runs
+  end
+  return false
+end
 touch.before("key", function(keys)
   local p = needle.focus
   local top = needle.views.top()
   if top and getmetatable(top) == Panel then p = top end   -- a program's overlay has the keys while it's open
-  if getmetatable(p) == Panel and p.keys[keys] and p.rec.program and (top == nil or top == p) and not needle.line.asking then
+  if getmetatable(p) == Panel and (p.keys[keys] or (p.keys["*"] and not not_for_panel(keys, p))) and p.rec.program and (top == nil or top == p) and not needle.line.asking then
     bridge.send(p.rec, "panel-key", p.pname, keys)
     return needle.STOP, true
   end
@@ -630,6 +665,10 @@ local function have_bwrap() return os.execute("command -v bwrap >/dev/null 2>&1"
 function bridge.wall_for(rec)
   local mode = tostring(settings.get("bridge.wall") or "auto")
   if mode == "off" then return nil, "no wall (bridge.wall is off)" end
+  if rec.no_wall then
+    if mode == "on" then return false, "it asks for no wall (wall: no), and bridge.wall is on" end
+    return nil, "no wall: it asked for none (wall: no, power: full) and you allowed it; it runs as you"
+  end
   if not have_bwrap() then
     if mode == "on" then return false, "bridge.wall is on, but bubblewrap (bwrap) isn't installed" end
     return nil, "no wall: install bubblewrap (bwrap) for one"

@@ -215,10 +215,13 @@ Made by Needle from itself (`lua/reference.lua` and what's running): if it's her
 | call | what |
 |---|---|
 | `ask` | <question> [start text] [choices…]: ask on the bottom line → the answer (error "cancelled" if they don't); choices are offered as they type |
+| `clipboard` | [text]: put text on the clipboard; with none → what's there (reading it needs power: full) |
 | `command` | <name> <args…>: run a command (a walled program: its own and Needle's, not other extensions') |
 | `commands` | → every command's name |
 | `cursor` | → line, column (in bytes) |
 | `docs` | → every open document (its path, or "(new page)"); the page shown first |
+| `focus` | [panel name]: give that panel (or overlay) of its own the keyboard; none → the page |
+| `focused` | → the name of its panel that has the keyboard, or nothing |
 | `insert` | <words>: type words at the cursor |
 | `lua` | <code>: run Lua inside Needle → what it returns (needs power: full) |
 | `measure` | <words> → how wide they are on the page, and a line's height (pixels) |

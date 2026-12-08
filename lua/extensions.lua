@@ -131,6 +131,11 @@ function ext.read_about(dir, folder_name)
   elseif a.wall ~= nil and a.wall ~= "yes" and a.wall ~= "no" then
     a.problems[#a.problems + 1] = { where = "extension.txt", text = "wall is yes or no" }
   end
+  -- wall: no on a program with power: full: it runs as you, unwalled (a terminal, say). You allow it the first time.
+  a.no_wall = a.wall == "no" and a.kind == "program" and a.power == "full" or nil
+  if a.wall == "no" and not a.no_wall then
+    a.problems[#a.problems + 1] = { where = "extension.txt", text = "wall: no is for a program with power: full (it runs as you, with no wall)" }
+  end
   if a.power ~= "normal" and a.power ~= "full" and a.power ~= "limited" then
     a.problems[#a.problems + 1] = { where = "extension.txt", text = "power must be limited, normal or full (using normal)" }
     a.power = "normal"
@@ -171,7 +176,8 @@ function ext.needle_binary() return nc.real_path("/proc/self/exe") or (nc.data_d
 local allowed_file = nc.config_dir .. "/allowed.txt"
 function ext.asks(rec)
   local out = {}
-  if rec.origin ~= "yours" then return "" end           -- (the ones that come with Needle: you have them already)
+  if rec.no_wall then out[#out + 1] = "wall: no" end   -- (no wall at all: asked even of the ones that come with Needle)
+  if rec.origin ~= "yours" then return table.concat(out, ", ") end   -- (the rest: they come with Needle, you have them)
   if rec.power == "full" then out[#out + 1] = "power: full" end
   if rec.network == "yes" then out[#out + 1] = "network: yes" end
   if rec.reads == "home" or rec.reads == "everything" then out[#out + 1] = "reads: " .. rec.reads end
