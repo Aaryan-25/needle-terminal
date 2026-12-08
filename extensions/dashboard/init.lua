@@ -1,13 +1,13 @@
--- dashboard: the start screen, like Neovim's, made to feel like a game's menu.
+-- dashboard: the start screen, made like an old arcade game's menu.
 --   It opens when Needle starts with no file (setting dashboard.at_start), and with Ctrl+Alt+D any time.
 --   ↑ ↓ (or the mouse) choose, Enter does it, a number does it at once, Escape goes to the page.
 --   Every entry shows its own key: using the dashboard teaches you the keys.
---   Its entries are a list other extensions can add to: needle.dashboard.add{ title =, key =, run = function() … end }
+--   Sections: START, CONTINUE (recent files), OPTIONS, LEARN, and ATTENTION when an extension failed.
+--   Other extensions add entries: needle.dashboard.add{ title =, key =, run = function() … end [, section =] }
 -- Recent files are kept in ~/.config/needle/data/dashboard/recent.txt.
+-- Drawn with rectangles only (nc.rect) and Needle's font: the big letters are a 5×7 pixel font, below.
 
 local ext = ...
-ext.setting("at_start", true, "Show the dashboard when Needle starts with no file.")
-ext.setting("animate", true, "A slow pulse on the chosen entry (draws every frame while the dashboard is open).")
 
 local data = nc.config_dir .. "/data/dashboard"
 local recent_file = data .. "/recent.txt"
@@ -33,6 +33,14 @@ end
 needle.after("open", function(doc) if doc then remember(doc.path) end end)
 needle.after("doc.save", function(ok, doc) if ok then remember(doc.path) end end)
 
+local function ago(t)
+  local s = os.time() - (t or os.time())
+  if s < 60 then return "JUST NOW" end
+  if s < 3600 then return math.floor(s / 60) .. " MIN AGO" end
+  if s < 86400 then return math.floor(s / 3600) .. " H AGO" end
+  return math.floor(s / 86400) .. " DAYS AGO"
+end
+
 -- ------------------------------------------------------------------ the entries
 local D = needle.View:extend()
 D.name = "dashboard"
@@ -40,24 +48,57 @@ local view = D:new()
 view.pick = 1
 
 local function has(cmd) return needle.commands.list[cmd] ~= nil end
-local function entries()
-  local out = {}
-  local function add(e) out[#out + 1] = e end
-  local function close_then(fn) return function() needle.close_overlay(view); fn() end end
-  add { title = "New page", key = "Ctrl+N", run = close_then(function() needle.run("new") end) }
-  add { title = "Open a file", key = "Ctrl+O", run = close_then(function() needle.run("open") end) }
-  if has("files:open-folder") then add { title = "Open a folder", key = "Ctrl+B for the tree", run = close_then(function() needle.run("files:open-folder") end) } end
-  if has("manager") then add { title = "Extensions and settings", key = "Ctrl+,", run = close_then(function() needle.run("manager") end) } end
-  if has("keys") then add { title = "Keys", key = "Ctrl+Alt+K", run = close_then(function() needle.run("keys") end) } end
-  if has("menu") then add { title = "How Needle works (and making extensions)", key = "Ctrl+E", run = close_then(function() needle.run("menu") end) } end
-  for _, e in ipairs(dash.extra) do add { title = e.title, key = e.key or "", run = close_then(e.run) } end
-  add { title = "Quit", key = "Ctrl+Q", run = function() needle.close_overlay(view); needle.run("quit") end }
-  for _, path in ipairs(recent) do
-    if nc.info(path) then
-      add { title = (path:gsub("^" .. nc.home:gsub("%p", "%%%0"), "~")), key = "", recent = true,
-            run = close_then(function() needle.open(path) end) }
+local function close_then(fn) return function() needle.close_overlay(view); fn() end end
+
+-- one key to learn, chosen when it opens: a command that works anywhere and has a key
+local tip
+local function choose_tip()
+  local pool = {}
+  for name, c in pairs(needle.commands.list) do
+    local k = needle.commands.keys_for(name)
+    if not c.when and k ~= "" and c.about ~= "" and not name:match("^dashboard") then
+      k = (k:match("^[^,]+") or k):gsub("%f[%w]%l", string.upper)   -- ctrl+alt+c → Ctrl+Alt+C (the first key only)
+      pool[#pool + 1] = { keys = k, about = c.about }
     end
   end
+  table.sort(pool, function(a, b) return a.keys < b.keys end)
+  tip = #pool > 0 and pool[math.random(#pool)] or nil
+end
+
+-- every entry, in its section; numbers go to the ones that aren't recent files
+local function entries()
+  local out = {}
+  local function add(section, e) e.section = section; out[#out + 1] = e end
+  for _, r in ipairs(needle.extensions.list) do
+    if r.status == "failed" then
+      add("ATTENTION", { title = r.name:upper() .. " FAILED", key = "see why", bad = true,
+        run = close_then(function()
+          if has("settings") then needle.run("settings", r.name, "info") elseif has("menu") then needle.run("menu") end
+        end) })
+    end
+  end
+  add("START", { title = "NEW PAGE", key = "Ctrl+N", run = close_then(function() needle.run("new") end) })
+  add("START", { title = "OPEN A FILE", key = "Ctrl+O", run = close_then(function() needle.run("open") end) })
+  if has("files:open-folder") then add("START", { title = "OPEN A FOLDER", key = "Ctrl+B", run = close_then(function() needle.run("files:open-folder") end) }) end
+  local slot = 0
+  for _, path in ipairs(recent) do
+    local info = nc.info(path)
+    if info and slot < 4 then
+      slot = slot + 1
+      add("CONTINUE", { title = (path:match("[^/]+$") or path), where = (path:gsub("^" .. nc.home:gsub("%p", "%%%0"), "~")),
+        key = ago(info.modified), recent = true, run = close_then(function() needle.open(path) end) })
+    end
+  end
+  if has("settings") then add("OPTIONS", { title = "SETTINGS", key = "Ctrl+,", run = close_then(function() needle.run("settings") end) }) end
+  if has("manager") then add("OPTIONS", { title = "EXTENSIONS", key = "Ctrl+Shift+X", run = close_then(function() needle.run("manager") end) }) end
+  if has("keys") then add("OPTIONS", { title = "KEYS", key = "Ctrl+Alt+K", run = close_then(function() needle.run("keys") end) }) end
+  if has("menu") then add("LEARN", { title = "HOW NEEDLE WORKS", key = "Ctrl+E", run = close_then(function() needle.run("menu") end) }) end
+  for _, e in ipairs(dash.extra) do
+    add(e.section and tostring(e.section):upper() or "MORE", { title = tostring(e.title):upper(), key = e.key or "", run = close_then(e.run) })
+  end
+  add("", { title = "QUIT", key = "Ctrl+Q", run = function() needle.close_overlay(view); needle.run("quit") end })
+  local n = 0
+  for _, e in ipairs(out) do if not e.recent and not e.bad and n < 9 then n = n + 1; e.number = n end end
   return out
 end
 
@@ -70,59 +111,144 @@ needle.on("extension.off", function(rec)
   for i = #dash.extra, 1, -1 do if dash.extra[i].owner == rec.name then table.remove(dash.extra, i) end end
 end)
 
--- ------------------------------------------------------------------ drawing
-local big
-local function big_font()
-  if not big or big.size ~= needle.look.font_file then
-    big = { font = nc.font(needle.look.font_file, 64) or needle.look.font, size = needle.look.font_file }
-  end
-  return big.font
+-- ------------------------------------------------------------------ the look
+local SCREENS = { amber = "#ffb000", green = "#33ff66", cyan = "#33e0ff", white = "#f0f0f0" }
+local function colours()
+  local c = tostring(ext.get("colour"))
+  local main = c == "look" and needle.look.text or SCREENS[c] or c
+  main = main:sub(1, 7)
+  if #main == 4 then main = "#" .. main:sub(2, 2):rep(2) .. main:sub(3, 3):rep(2) .. main:sub(4, 4):rep(2) end
+  return main, main .. "b0", main .. "50"                 -- bright, dim, faint
 end
+
+-- the big letters: 5×7 pixels each ("#" is a pixel)
+local LETTERS = {
+  N = { "#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#" },
+  E = { "#####", "#....", "#....", "####.", "#....", "#....", "#####" },
+  D = { "####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####." },
+  L = { "#....", "#....", "#....", "#....", "#....", "#....", "#####" },
+}
+local function pixel_word(word, x, y, p, colour)
+  for i = 1, #word do
+    local g = LETTERS[word:sub(i, i)]
+    for r, row in ipairs(g) do
+      for c = 1, 5 do
+        if row:sub(c, c) == "#" then nc.rect(x + (c - 1) * p, y + (r - 1) * p, p - (p > 3 and 1 or 0), p - (p > 3 and 1 or 0), colour) end
+      end
+    end
+    x = x + 6 * p
+  end
+end
+
+-- stars: the same every time (a fixed list), drifting left
+local STARS = {}
+do
+  local seed = 7
+  local function rnd() seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 end
+  for i = 1, 90 do STARS[i] = { x = rnd(), y = rnd(), speed = 0.004 + rnd() * 0.02, size = rnd() < 0.15 and 3 or 2 } end
+end
+
+local function blink_on(rate) return not ext.get("blink") or math.floor(nc.time() * (rate or 2)) % 2 == 0 end
 
 function D:draw(x, y, w, h)
   local font, look = needle.look.font, needle.look
-  local lh = font:height() + 10
-  nc.rect(x, y, w, h, look.background)
+  local bright, dim, faint = colours()
+  local fh = font:height()
+  local bottom_line = needle.views.line_height()
+  h = h - bottom_line
+  nc.rect(x, y, w, h + bottom_line, look.background)
+  local col_w = math.min(640, w - 60)
+  local lx = x + math.floor(w / 2) - math.floor(col_w / 2)
+  if ext.get("stars") then                           -- behind everything, but not through the words of the menu
+    local t = nc.time()
+    for _, s in ipairs(STARS) do
+      local sx = x + math.floor(((s.x - t * s.speed) % 1) * w)
+      local sy = y + math.floor(s.y * h)
+      if sx < lx - 40 or sx > lx + col_w + 10 or sy < y + h * 0.25 then
+        nc.rect(sx, sy, s.size, s.size, s.size == 3 and dim or faint)
+      end
+    end
+  end
+  -- the frame: two lines, like an arcade cabinet's screen
+  local m = math.max(6, math.floor(math.min(w, h) * 0.03))
+  for _, k in ipairs { 0, 5 } do
+    local fx, fy, fw, fhh = x + m + k, y + m + k, w - 2 * (m + k), h - 2 * (m + k)
+    local c = k == 0 and bright or dim
+    nc.rect(fx, fy, fw, 2, c); nc.rect(fx, fy + fhh - 2, fw, 2, c)
+    nc.rect(fx, fy, 2, fhh, c); nc.rect(fx + fw - 2, fy, 2, fhh, c)
+  end
+  -- the title
+  local p = math.max(2, math.min(12, math.floor(w * 0.5 / 35), math.floor(h * 0.13 / 7)))
+  local tw = 35 * p
+  local cx = x + math.floor(w / 2)
+  local ty = y + m + 12 + math.floor(h * 0.03)
+  pixel_word("NEEDLE", cx - math.floor(tw / 2) + math.max(2, p // 2), ty + math.max(2, p // 2), p, faint)   -- its shadow
+  pixel_word("NEEDLE", cx - math.floor(tw / 2), ty, p, bright)
+  local sub = "A NOTEPAD THAT'S ALL EXTENSIONS"
+  local sy = ty + 7 * p + 10
+  font:text(sub, cx - math.floor(font:width(sub) / 2), sy, dim)
+
+  -- the menu
   local list = entries()
   view.pick = math.max(1, math.min(view.pick, #list))
-  local title = big_font()
-  local tw = title:width("NEEDLE")
-  local cx = x + math.floor(w / 2)
-  local top = y + math.max(30, math.floor(h * 0.12))
-  title:text("NEEDLE", cx - math.floor(tw / 2), top, look.text)
-  local sub = "a notepad that's all extensions"
-  font:text(sub, cx - math.floor(font:width(sub) / 2), top + title:height() + 2, look.dim)
-  -- the thread: a line from the title, through the chosen entry
-  local col_w = math.min(620, w - 80)
-  local lx = cx - math.floor(col_w / 2)
-  local ey = top + title:height() + font:height() + 36
-  local pulse = ext.get("animate") and (0.55 + 0.45 * math.sin(nc.time() * 2.4)) or 1
-  self.spots = {}
-  local shown_recent = false
-  local n = 0
+  local ey = sy + fh + 18
+  local row = fh + 6
+  local foot = y + h - m - 14 - fh * 2               -- where the menu must stop
+  -- the chosen one must be visible: skip from the top if the window is short
+  local rows, last_section = {}, nil
   for i, e in ipairs(list) do
-    if e.recent and not shown_recent then
-      shown_recent = true
-      ey = ey + 12
-      font:text("RECENT", lx, ey + 4, look.dim)
-      ey = ey + lh
-    end
-    if not e.recent then n = n + 1 end
-    if ey + lh > y + h - needle.views.line_height() - 30 then break end
-    local picked = i == view.pick
-    if picked then                                     -- solid, always readable; only the needle at its edge pulses
-      nc.rect(lx - 12, ey, col_w + 24, lh, look.text)
-      nc.rect(lx - 26, ey + 3, 6, lh - 6, string.format("#ffffff%02x", math.floor(60 + 195 * pulse)))
-    end
-    local color = picked and look.background or look.text
-    local label = (e.recent and "  " or (n <= 9 and (n .. "  ") or "   ")) .. e.title
-    font:text(label, lx, ey + 5, color)
-    if e.key ~= "" then font:text(e.key, lx + col_w - font:width(e.key), ey + 5, picked and color or look.dim) end
-    self.spots[#self.spots + 1] = { y1 = ey, y2 = ey + lh, i = i }
-    ey = ey + lh
+    if e.section ~= last_section then rows[#rows + 1] = { head = e.section }; last_section = e.section end
+    rows[#rows + 1] = { i = i, e = e }
   end
-  local hint = "↑↓ choose · Enter · a number · Esc to the page · Ctrl+Alt+D brings this back"
-  font:text(hint, cx - math.floor(font:width(hint) / 2), y + h - needle.views.line_height() - lh, look.dim)
+  local fit = math.max(1, math.floor((foot - ey) / row))
+  local at = 1
+  for k, r in ipairs(rows) do if r.i == view.pick then at = k end end
+  local first = math.max(1, at - fit + 1)
+  if first > 1 and rows[first].i and rows[first - 1].head then first = first - 1 end
+  self.spots = {}
+  for k = first, #rows do
+    local r = rows[k]
+    if ey + row > foot then break end
+    if r.head then
+      if r.head ~= "" then
+        font:text(r.head, lx, ey + 2, r.head == "ATTENTION" and "#ff5050" or dim)
+        nc.rect(lx + font:width(r.head) + 10, ey + math.floor(fh / 2) + 1, col_w - font:width(r.head) - 10, 1, faint)
+      end
+      ey = ey + row
+    else
+      local e, picked = r.e, r.i == view.pick
+      local c = e.bad and "#ff5050" or (picked and bright or dim)
+      if picked then font:text("▶", lx - font:width("▶ "), ey + 2, blink_on(2.5) and c or dim) end
+      local label = (e.number and (e.number .. "  ") or "   ") .. e.title
+      font:text(label, lx + 10, ey + 2, picked and bright or c)
+      if e.where and picked then font:text(e.where, lx + 10 + font:width(label .. "   "), ey + 2, faint) end
+      if e.key ~= "" then font:text(e.key, lx + col_w - font:width(e.key), ey + 2, picked and bright or dim) end
+      self.spots[#self.spots + 1] = { y1 = ey, y2 = ey + row, i = r.i }
+      ey = ey + row
+    end
+  end
+
+  -- the bottom: status, a tip, PRESS ENTER
+  local on, failed = 0, 0
+  for _, r in ipairs(needle.extensions.list) do
+    if r.status == "on" then on = on + 1 elseif r.status == "failed" then failed = failed + 1 end
+  end
+  local status = on .. " EXTENSIONS ON" .. (failed > 0 and ("   " .. failed .. " FAILED") or "")
+  local by = y + h - m - 12 - fh
+  font:text(status, lx, by, failed > 0 and "#ff5050" or dim)
+  if blink_on(1.2) then
+    local press = "PRESS ENTER"
+    font:text(press, lx + col_w - font:width(press), by, bright)
+  end
+  if tip then
+    local t = "TIP  " .. tip.keys .. "  " .. tip.about
+    while #t > 4 and font:width(t) > col_w do t = t:sub(1, -6) .. "…" end
+    font:text(t, lx, by - fh - 6, dim)
+  end
+
+  if ext.get("scanlines") then
+    for sy2 = y, y + h + bottom_line - 1, 3 do nc.rect(x, sy2, w, 1, "#00000040") end
+  end
 end
 
 function D:mouse(kind, mx, my, button, clicks)
@@ -136,10 +262,13 @@ function D:mouse(kind, mx, my, button, clicks)
 end
 
 -- ------------------------------------------------------------------ opening, closing, keys
+local function animating() return ext.get("stars") or ext.get("blink") end
 local function open_it()
   view.pick = 1
+  choose_tip()
+  for i, e in ipairs(entries()) do if not e.bad then view.pick = i break end end   -- start on NEW PAGE
   needle.overlay(view)
-  if ext.get("animate") then needle.animate(true) end
+  if animating() then needle.animate(true) end
 end
 local close_overlay = needle.close_overlay
 needle.after("open", function() if needle.views.top() == view then close_overlay(view) end end)
@@ -155,18 +284,18 @@ vcmd("down", "The entry below.", "down", function() view.pick = math.min(#entrie
 vcmd("do", "Does the chosen entry.", "return keypad-enter space", function() local e = entries()[view.pick]; if e then e.run() end end)
 for i = 1, 9 do
   vcmd("do-" .. i, "Does entry " .. i .. ".", tostring(i), function()
-    local n = 0
-    for _, e in ipairs(entries()) do
-      if not e.recent then n = n + 1; if n == i then e.run() return end end
-    end
+    for _, e in ipairs(entries()) do if e.number == i then e.run() return end end
   end)
 end
 needle.command("dashboard", "Opens the start screen.", open_it, function() return not needle.line.asking end)
 needle.key("ctrl+alt+d", "dashboard")
 
--- animation runs only while it's showing
+-- it draws every frame only while it's showing (and only for stars or blinking)
 needle.on("tick", function()
   if needle.views.top() ~= view then needle.animate(false) end
+end)
+needle.on("setting.changed", function(name)
+  if name:match("^dashboard%.") and needle.views.top() == view then needle.animate(animating() == true) end
 end)
 
 needle.on("start", function()

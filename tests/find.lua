@@ -1,0 +1,17 @@
+-- editor-basics: find and replace
+local doc = needle.main.doc
+doc:insert("one cat\ntwo Cat\nthree dog cat")
+doc:set_cursor(1, 1)
+test.key("ctrl+f"); needle.line.asking.text = "cat"; test.key("return")
+test.check(doc:selected_text() == "cat" and doc.l == 1, "Ctrl+F finds the first one")
+test.key("f3")
+test.check(doc:selected_text() == "Cat" and doc.l == 2, "F3 the next (case doesn't matter)")
+test.key("f3"); test.key("f3")
+test.check(doc.l == 1, "and goes round")
+test.key("shift+f3")
+test.check(doc.l == 3, "Shift+F3 the one before")
+test.draw()
+test.key("ctrl+h"); needle.line.asking.text = "cat"; test.key("return"); needle.line.asking.text = "("; test.key("return")
+test.check(doc:text() == "one (\ntwo (\nthree dog (", "Ctrl+H replaces them all (and a bracket stays one bracket)")
+doc:undo()
+test.check(doc:text() == "one cat\ntwo Cat\nthree dog cat", "one Ctrl+Z puts them all back")

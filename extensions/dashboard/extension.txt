@@ -1,7 +1,12 @@
 name: dashboard
-about: The start screen: a game-like menu when Needle opens with no file. New, open, a folder, your recent files, extensions, keys, how Needle works; each shows its key, so you learn them. Ctrl+Alt+D brings it back.
+about: The start screen, like an old arcade game: NEEDLE in pixel letters, stars, a blinking arrow. START, CONTINUE (your recent files), OPTIONS and LEARN; a red entry if an extension failed; one key to learn each time. Each entry shows its key, so you learn them. Ctrl+Alt+D brings it back.
 kind: lua
 run: init.lua
 version: 1
 author: Needle
 key: ctrl+alt+d
+setting: at_start = true | on/off | Show the dashboard when Needle starts with no file.
+setting: colour = amber | one of amber, green, cyan, white, look, a colour | Its colour: an old screen's (amber, green, cyan, white), Needle's own look, or any #rrggbb.
+setting: stars = true | on/off | Pixel stars drifting behind it (draws every frame while it's open).
+setting: blink = true | on/off | The arrow and PRESS ENTER blink.
+setting: scanlines = true | on/off | Faint lines across it, like an old screen.

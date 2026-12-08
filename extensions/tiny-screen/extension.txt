@@ -1,0 +1,10 @@
+name: tiny-screen
+about: For small screens (a Raspberry Pi's, a phone-sized display): when the window is narrow, the folder tree hides and the panels shrink to a strip. It can also send what Needle shows to a tiny display that isn't a screen to Linux (an I2C OLED), through a program you choose.
+kind: lua
+run: init.lua
+version: 1
+author: Needle
+setting: narrow = 640 | whole number 100 to 4000 | Below this width (pixels), Needle goes compact.
+setting: mirror =  | A program to send what Needle shows to (empty: none). Example: python3 oled.py
+setting: mirror_size = 128x64 | The size of the tiny display, WxH.
+setting: fps = 4 | number 0.5 to 30 | At most this many pictures a second to the mirror.

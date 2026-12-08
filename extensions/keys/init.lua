@@ -107,6 +107,46 @@ local function clash(keys, name)
   return who
 end
 
+-- a real clash: two commands that work everywhere (no "only when …") on the same key: only one of them can run
+-- (both work right now, on the page with nothing open: commands that only work inside a view don't count)
+local function everywhere(c)
+  if not c then return false end
+  if needle.views.top() or needle.line.asking then return not c.when end   -- (while something is open: only "always")
+  return C.ready(c)
+end
+local function real_clashes(name)
+  local c = C.list[name]
+  if not everywhere(c) then return {} end
+  local out = {}
+  for k in C.keys_for(name):gmatch("[^,%s]+") do
+    for _, o in ipairs(clash(k, name)) do
+      local oc = C.list[o]
+      if everywhere(oc) and oc.owner ~= c.owner then out[#out + 1] = k .. " is also " .. o end
+    end
+  end
+  return out
+end
+local function check_clashes()                           -- say so in the journal and on the bottom line
+  local said, n = {}, 0
+  for name in pairs(C.list) do
+    for _, text in ipairs(real_clashes(name)) do
+      local key = text:match("^(%S+)")
+      if not said[key] then said[key] = true; n = n + 1; needle.journal.add("error", ext.name, "two commands on one key: " .. name .. " and " .. text:gsub("^%S+ is also ", "")  .. " (" .. key .. "); change one in Ctrl+Alt+K") end
+    end
+  end
+  if n > 0 then needle.say(n .. " key" .. (n == 1 and " is" or "s are") .. " used twice: Ctrl+Alt+K shows them (marked !)", 6) end
+  return n
+end
+needle.on("start", check_clashes)
+local pending                                            -- an extension turned on later: check again (once, soon)
+needle.on("extension.loaded", function()
+  if pending then return end
+  pending = needle.later(0.3, function() pending = nil; check_clashes() end)
+end)
+needle.command("keys:clashes", "Says which keys two commands share.", function()
+  if check_clashes() == 0 then needle.say("No key is used twice") end
+end)
+
 function K:draw(x, y, w, h)
   local font, look = needle.look.font, needle.look
   local lh = font:height() + 4
@@ -133,6 +173,7 @@ function K:draw(x, y, w, h)
     local keys = C.keys_for(c.name)
     if picked and view.capturing then keys = "press the new keys …" end
     font:text(keys ~= "" and keys or "–", col2, ry + 2, (keys ~= "" and not picked) and look.text or (picked and color or look.dim))
+    if #real_clashes(c.name) > 0 then font:text("!", col2 - 14, ry + 2, picked and color or "#ff5050") end
     font:text(c.owner .. (mine[c.name] and "  (changed)" or ""), col3, ry + 2, picked and color or look.dim)
   end
   nc.clip(x, y, w, h)
@@ -144,7 +185,9 @@ function K:draw(x, y, w, h)
     for _, k in ipairs(C.keys_for(c.name) == "" and {} or { C.keys_for(c.name) }) do
       local who = {}
       for kk in k:gmatch("[^,%s]+") do for _, o in ipairs(clash(kk, c.name)) do who[#who + 1] = kk .. " also: " .. o end end
-      if #who > 0 then font:text(table.concat(who, " · "), x + 16, by + 4 + lh, look.dim) end
+      local bad = real_clashes(c.name)
+      if #bad > 0 then font:text("! " .. table.concat(bad, " · ") .. " (only one can work: change one)", x + 16, by + 4 + lh, "#ff5050")
+      elseif #who > 0 then font:text(table.concat(who, " · "), x + 16, by + 4 + lh, look.dim) end
     end
   end
   font:text("type to find · ↑↓ choose · Enter change · Delete no keys · Ctrl+R back to how it was · Esc close", x + 16, by + 4 + lh * 2, look.dim)

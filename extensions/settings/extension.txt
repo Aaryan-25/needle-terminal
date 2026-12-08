@@ -1,0 +1,8 @@
+# What Needle reads before running any of this extension's code.
+name: settings
+about: Settings (Ctrl+,): pick Needle or any extension on the left; on the right, INFO says what it is, whether it's on and why not, its keys and what it touches; SETTINGS changes what it lets you change. Changes work at once, and wrong values are refused with the reason.
+kind: lua
+run: init.lua
+version: 1
+author: Needle
+key: ctrl+,

@@ -1,5 +1,7 @@
 # used by tests/bridge.lua: a program extension that blocks, replaces, defines a point and draws a panel
+# (power: full: it replaces doc.save, one of Needle's core points)
 name: talker
 about: Test program for the bridge.
 kind: program
 run: python3 -u main.py
+power: full

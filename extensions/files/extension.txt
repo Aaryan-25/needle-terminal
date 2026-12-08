@@ -6,3 +6,6 @@ run: init.lua
 version: 1
 author: Needle
 key: ctrl+b
+setting: width = 260 | whole number 120 to 2000 | How wide the folder tree is, in pixels.
+setting: show_hidden = false | Show files and folders whose names start with a dot.
+setting: shown = true | Show the folder tree when Needle starts.

@@ -7,7 +7,7 @@ like through the glass. Extensions can be Lua (running inside Needle) or **any p
 (talking to Needle through the bridge: it can stop or replace touch points, make its own, and draw panels).
 
 It comes with extensions, made the same way as yours and turned off the same way:
-- **dashboard**: the start screen (Ctrl+Alt+D) · **manager**: extensions and every setting (Ctrl+,) ·
+- **dashboard**: the start screen (Ctrl+Alt+D) · **settings**: every setting, and what each extension is (Ctrl+,) · **manager**: extensions on/off, install (Ctrl+Shift+X) ·
   **keys**: change any key (Ctrl+Alt+K) · **menu**: how Needle and its extensions work (Ctrl+E)
 - **files**: the folder tree on the left (Ctrl+B) · **panels**: the area on the right (Ctrl+Alt+O opens a file
   beside the page)
@@ -56,8 +56,8 @@ Ctrl+←/→ by word · Ctrl+Backspace/Delete a word · double click a word, tri
 Ctrl+Alt+PageUp/PageDown between panels · Ctrl+Alt+←/→ narrower/wider ·
 **Ctrl+B** the folder tree · **Ctrl+Shift+E** into it (there: arrows, Enter, Ctrl+Enter beside, n new file,
 m new folder, F2 rename, Delete, h hidden files, Escape back) · Alt+↑/↓ move a line · Ctrl+Shift+D copy a line ·
-Ctrl+Shift+K delete a line · Shift+Tab un-indent · **Ctrl+Alt+D** the start screen · **Ctrl+,** extensions and
-settings · **Ctrl+Alt+K** keys (every key can be changed there).
+Ctrl+Shift+K delete a line · Shift+Tab un-indent · **Ctrl+F** find, F3 next, **Ctrl+H** replace all · **Ctrl+Shift+Escape** every extension off for now (the way out, if one misbehaves) · **Ctrl+Alt+D** the start screen · **Ctrl+,** settings · **Ctrl+Shift+X** extensions
+on/off · **Ctrl+Alt+K** keys (every key can be changed there).
 
 ## Making an extension
 Ctrl+E → **5 MAKE ONE** → Enter → a name. Needle makes it in `~/.config/needle/extensions/NAME/`, turns it on and
@@ -104,7 +104,8 @@ extensions/          what comes with Needle, each an ordinary extension:
 ├── menu/            the extension menu (init.lua, tabs.lua, make.lua, templates/)
 ├── bridge/          programs in any language as extensions (the line protocol, asks, program panels)
 ├── dashboard/       the start screen
-├── manager/         extensions on/off, every setting, install from Git
+├── settings/        every setting, and INFO about each extension
+├── manager/         extensions on/off, install from Git, remove
 ├── keys/            the shortcut-keys manager (your keys in keys.txt)
 ├── editor-basics/   line numbers, brackets, auto-indent, closing pairs, lines
 ├── files/           the folder tree on the left

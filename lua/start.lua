@@ -86,6 +86,16 @@ function needle_event(kind, a, b, c, d, ...)
   elseif kind == "draw" then
     touch.call("draw", nc.size())
     return
+  elseif kind == "key" and a == "ctrl+shift+escape" then
+    -- the way out that no extension can take: every extension off for this run (they're back next start)
+    local n = 0
+    for _, r in ipairs(needle.extensions.list) do
+      if r.status == "on" then touch.guard("needle", needle.extensions.clean, r); r.status, r.why = "off", "Ctrl+Shift+Escape (for this run)"; n = n + 1 end
+    end
+    needle.views.overlays = {}
+    needle.line.asking = nil
+    needle.say(n .. " extensions off for now (Ctrl+Shift+Escape). They're back next time Needle starts.", 10)
+    swallow_text = true
   elseif kind == "key" then
     swallow_text = touch.call("key", a, b) and true or false   -- (decided again at every key: fast typing loses nothing)
   elseif kind == "text" then

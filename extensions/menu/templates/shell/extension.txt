@@ -4,3 +4,7 @@ about: A shell script extension that says hello. (Write here what it does.)
 kind: program
 run: sh main.sh
 version: 1
+# A setting (shown in Ctrl+, even while this is off; the program hears "setting <name> <value>" when it changes):
+# setting: greeting = hello | words | What it says.
+# network: yes      (it may use the network; inside its wall the default is no)
+# reads: home       (it may read your home folder, read-only; the default is only its own folders)

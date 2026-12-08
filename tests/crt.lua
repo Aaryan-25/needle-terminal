@@ -15,3 +15,7 @@ needle.set("crt.phosphor", "amber"); needle.set("crt.curvature", 0.2)
 test.check(E.by_name.crt.runtime_errors == 0, "changing its settings applies them")
 test.key("ctrl+alt+c")
 test.check(#nc.glass_layers() == 0, "Ctrl+Alt+C again: off, the layer is gone")
+-- presets
+needle.set("crt.preset", "green")
+test.check(needle.setting("crt.phosphor") == "#33ff66" and needle.setting("crt.scanlines") == 0.5, "a preset sets the other settings at once")
+needle.set("crt.preset", nil)

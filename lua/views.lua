@@ -20,20 +20,34 @@ local touch = require "touch"
 local View = {}
 View.__index = View
 View.name = "view"
-function View:extend() local c = setmetatable({}, { __index = self }); c.__index = c; return c end
+-- Who a view belongs to is kept here, not only in v.owner (a field its code could change): its code runs as that one.
+local owners = setmetatable({}, { __mode = "k" })
+-- (a limited extension can't put its own function in place of a view's that isn't its own: needle.main.draw = …)
+local function guard(t, k, v)
+  local who = touch.owner
+  if type(v) == "function" and needle.sandbox and needle.sandbox.limited[who] and owners[t] ~= who then
+    error("a view's " .. tostring(k) .. " can't be replaced by " .. tostring(who) .. " (power: limited)", 2)
+  end
+  rawset(t, k, v)
+end
+View.__newindex = guard
+function View:extend() local c = setmetatable({}, { __index = self }); c.__index = c; c.__newindex = guard; return c end
 -- a view belongs to the extension that made it: its errors are counted there, and it goes when that one is off
-function View:new(...) local v = setmetatable({ owner = touch.owner }, self); if v.init then v:init(...) end; return v end
+local function own(v, who) if type(v) == "table" and owners[v] == nil then owners[v] = who or touch.owner or "needle" end end
+function View:new(...) local v = setmetatable({ owner = touch.owner }, self); own(v); if v.init then v:init(...) end; return v end
 function View:draw(x, y, w, h) end
 function View:text(t) end
 function View:mouse(kind, x, y, button, clicks) end
 function View:wheel(dx, dy) end
 
 local views = { View = View, overlays = {}, areas = {}, mouse_x = 0, mouse_y = 0 }
+function views.owner_of(v) return owners[v] or "needle" end
 
 function views.focus(v) if v ~= needle.focus then needle.focus = v; nc.redraw() end end
 
 function views.overlay(v)
-  v.owner = v.owner or touch.owner
+  own(v)
+  v.owner = owners[v]
   for _, o in ipairs(views.overlays) do if o == v then return end end
   table.insert(views.overlays, v)
   nc.redraw()
@@ -52,12 +66,12 @@ end
 
 -- remove overlays an extension opened (it's turned off)
 function views.remove_owner(owner)
-  for i = #views.overlays, 1, -1 do if views.overlays[i].owner == owner then table.remove(views.overlays, i) end end
-  for i = #views.areas, 1, -1 do if views.areas[i].view.owner == owner then table.remove(views.areas, i) end end
-  if needle.focus and needle.focus.owner == owner then needle.focus = needle.main end
-  if views.captured and views.captured.owner == owner then views.captured = nil end
+  for i = #views.overlays, 1, -1 do if owners[views.overlays[i]] == owner then table.remove(views.overlays, i) end end
+  for i = #views.areas, 1, -1 do if owners[views.areas[i].view] == owner then table.remove(views.areas, i) end end
+  if needle.focus and owners[needle.focus] == owner then needle.focus = needle.main end
+  if views.captured and owners[views.captured] == owner then views.captured = nil end
   for i = #views.docks, 1, -1 do
-    if views.docks[i].owner == owner or views.docks[i].view.owner == owner then table.remove(views.docks, i) end
+    if views.docks[i].owner == owner or owners[views.docks[i].view] == owner then table.remove(views.docks, i) end
   end
 end
 
@@ -65,11 +79,11 @@ end
 local function draw_view(v, x, y, w, h)
   v.x, v.y, v.w, v.h = x, y, w, h                     -- views remember where they were drawn (for the mouse)
   nc.clip(x, y, w, h)
-  local ok = touch.guard(v.owner or "needle", v.draw, v, x, y, w, h)
+  local ok = touch.guard(views.owner_of(v), v.draw, v, x, y, w, h)
   nc.clip()
   if not ok then                                       -- a view that fails to draw says so where it should be
     nc.rect(x, y, w, h, needle.look.background)
-    needle.look.font:text("(" .. (v.owner or "?") .. "'s view failed to draw: see the journal, Ctrl+E)", x + 8, y + 8, needle.look.dim)
+    needle.look.font:text("(" .. views.owner_of(v) .. "'s view failed to draw: see the journal, Ctrl+E)", x + 8, y + 8, needle.look.dim)
   end
 end
 views.draw_view = draw_view
@@ -83,6 +97,7 @@ views.docks = {}
 function views.dock(view, side, size)
   assert(side == "left" or side == "right" or side == "top" or side == "bottom", "needle.dock: side is left, right, top or bottom")
   views.undock(view)
+  own(view)
   local d = { view = view, side = side, size = math.max(0, math.floor(size or 300)), owner = touch.owner }
   views.docks[#views.docks + 1] = d
   nc.redraw()
@@ -126,6 +141,9 @@ touch.action("draw", "Draws the whole screen: the areas, the overlays, then the 
     end
   end
   if #good == 0 then good = { { view = needle.main, x = 0, y = 0, w = w, h = h - views.line_height() } } end
+  -- a view a layout hook put there, that nobody made with View:new: it belongs to that hook's extension
+  local lr = touch.points.layout.replace
+  for _, a in ipairs(good) do own(a.view, lr[#lr] and lr[#lr].owner or "needle") end
   views.areas = good
   for _, a in ipairs(views.areas) do draw_view(a.view, math.floor(a.x), math.floor(a.y), math.floor(a.w), math.floor(a.h)) end
   for _, o in ipairs(views.overlays) do draw_view(o, 0, 0, w, h) end
@@ -159,17 +177,17 @@ touch.action("mouse", "The mouse was pressed, let go or moved: goes to the view 
     views.captured = v
     if not views.top() and v ~= needle.line then views.focus(v) end
   end
-  touch.guard(v.owner or "needle", v.mouse, v, kind, x, y, button, clicks)
+  touch.guard(views.owner_of(v), v.mouse, v, kind, x, y, button, clicks)
 end, { args = "kind (down/up/move), x, y, button, clicks" })
 
 touch.action("wheel", "The mouse wheel turned: goes to the view under the mouse.", function(dx, dy)
   local v = views.view_at(views.mouse_x, views.mouse_y)
-  if v then touch.guard(v.owner or "needle", v.wheel, v, dx, dy) end
+  if v then touch.guard(views.owner_of(v), v.wheel, v, dx, dy) end
 end, { args = "dx, dy" })
 
 touch.action("text", "Letters were typed: go to the view that has the keyboard.", function(t)
   local v = views.input_view()
-  if v then touch.guard(v.owner or "needle", v.text, v, t) end
+  if v then touch.guard(views.owner_of(v), v.text, v, t) end
 end, { args = "text" })
 
 return views

@@ -7,15 +7,11 @@
 --                         with words selected, they're wrapped instead
 --   indenting             Tab / Shift+Tab with lines selected indents / un-indents them
 --   lines                 Alt+↑ / Alt+↓ move the line, Ctrl+Shift+D copies it, Ctrl+Shift+K deletes it
+--   find and replace      Ctrl+F find (matches light up as you type), F3 / Shift+F3 next / before,
+--                         Ctrl+H replace all (one undo), Escape stops the lights
 
 local ext = ...
 local DocView = needle.DocView
-ext.setting("line_numbers", true, "Line numbers on the left of the page.")
-ext.setting("current_line", true, "A faint band behind the line the cursor is on.")
-ext.setting("brackets", true, "Underline the bracket next to the cursor and its partner.")
-ext.setting("auto_indent", true, "Enter keeps the indent (and adds one after an opening bracket).")
-ext.setting("close_pairs", true, "Typing ( [ { \" ' adds the closing one.")
-ext.setting("indent", "tab", "What one indent is: tab, or a number of spaces (2, 4 …).")
 
 local function on(name) return ext.get(name) end
 local function indent_unit()
@@ -95,7 +91,9 @@ local typing = false                                   -- (only letters you type
 needle.replace("text", function(original, t) typing = true; local r = original(t); typing = false; return r end)
 
 local PAIRS = { ["("] = ")", ["["] = "]", ["{"] = "}", ['"'] = '"', ["'"] = "'" }
+local replacing = false                                  -- (find and replace's own inserts are just text)
 needle.replace("doc.insert", function(original, doc, text)
+  if replacing then return original(doc, text) end
   local line, c = doc.lines[doc.l], doc.c
   if text == "\n" and on("auto_indent") and not doc:selection() then
     local indent = line:match("^[ \t]*")
@@ -160,12 +158,23 @@ local function selected_lines(doc)
   if c2 == 1 and l2 > l1 then l2 = l2 - 1 end         -- (a selection ending at a line's start doesn't take that line)
   return l1, l2
 end
+-- text put back as it is (not typed: no auto-indent, no closing pair), as one step of undo
+local function plain(doc, fn)
+  doc:together(function()
+    replacing = true
+    local ok, err = pcall(fn)
+    replacing = false
+    if not ok then error(err, 0) end
+  end)
+end
 local function each_line(doc, l1, l2, fn)
-  for l = l1, l2 do
-    local s = doc.lines[l]
-    local new = fn(s)
-    if new ~= s then doc:remove(l, 1, l, #s + 1); doc:set_cursor(l, 1); doc:insert(new) end
-  end
+  plain(doc, function()
+    for l = l1, l2 do
+      local s = doc.lines[l]
+      local new = fn(s)
+      if new ~= s then doc:remove(l, 1, l, #s + 1); doc:set_cursor(l, 1); doc:insert(new) end
+    end
+  end)
   doc:set_cursor(l1, 1); doc:set_cursor(l2, #doc.lines[l2] + 1, true)
 end
 needle.before("command", function(name)
@@ -200,9 +209,11 @@ local function move_line(doc, by)
   local a, b = doc.lines[l], doc.lines[to]
   local c = doc.c
   local first = math.min(l, to)
-  doc:remove(first, 1, first + 1, #doc.lines[first + 1] + 1)
-  doc:set_cursor(first, 1)
-  doc:insert(by > 0 and (b .. "\n" .. a) or (a .. "\n" .. b))
+  plain(doc, function()
+    doc:remove(first, 1, first + 1, #doc.lines[first + 1] + 1)
+    doc:set_cursor(first, 1)
+    doc:insert(by > 0 and (b .. "\n" .. a) or (a .. "\n" .. b))
+  end)
   doc:set_cursor(to, c)
 end
 DocView.command("editor:line-up", "Moves the line up.", "alt+up", function(v, doc) move_line(doc, -1) end)
@@ -210,7 +221,7 @@ DocView.command("editor:line-down", "Moves the line down.", "alt+down", function
 DocView.command("editor:copy-line", "Copies the line below itself.", "ctrl+shift+d", function(v, doc)
   local l, c = doc.l, doc.c
   doc:set_cursor(l, #doc.lines[l] + 1)
-  doc:insert("\n" .. doc.lines[l])
+  plain(doc, function() doc:insert("\n" .. doc.lines[l]) end)
   doc:set_cursor(l + 1, c)
 end)
 DocView.command("editor:delete-line", "Deletes the line.", "ctrl+shift+k", function(v, doc)
@@ -218,4 +229,86 @@ DocView.command("editor:delete-line", "Deletes the line.", "ctrl+shift+k", funct
   if #doc.lines == 1 then doc:remove(1, 1, 1, #doc.lines[1] + 1) return end
   if l < #doc.lines then doc:remove(l, 1, l + 1, 1) else doc:remove(l - 1, #doc.lines[l - 1] + 1, l, #doc.lines[l] + 1) end
   doc:set_cursor(math.min(l, #doc.lines), 1)
+end)
+
+-- ------------------------------------------------------------------ find and replace (see the top for keys)
+-- Ctrl+F asks what to find (every match lights up while you type); Enter goes to the next one.
+-- F3 / Shift+F3 the next / the one before. Ctrl+H replaces every match, as one undo. Escape stops the lights.
+local find = { word = nil }
+local function matches_in(line, word)
+  local out, from = {}, 1
+  if not word or word == "" then return out end
+  local lower, w = line:lower(), word:lower()
+  while true do
+    local a, b = lower:find(w, from, true)
+    if not a then break end
+    out[#out + 1] = { a, b }
+    from = b + 1
+  end
+  return out
+end
+local function go(doc, back)
+  local w = find.word
+  if not w or w == "" then return needle.say("Nothing to find: Ctrl+F") end
+  local n = #doc.lines
+  local sl, sc = doc:selection()
+  local l, c = doc.l, doc.c
+  if back and sl then l, c = sl, sc end
+  for step = 0, n do
+    local li = back and ((l - 1 - step) % n) + 1 or ((l - 1 + step) % n) + 1
+    local ms = matches_in(doc.lines[li], w)
+    if back then
+      for i = #ms, 1, -1 do
+        if step > 0 or ms[i][1] < c then doc:set_cursor(li, ms[i][1]); doc:set_cursor(li, ms[i][2] + 1, true); return true end
+      end
+    else
+      for _, m in ipairs(ms) do
+        if step > 0 or m[1] >= c then doc:set_cursor(li, m[1]); doc:set_cursor(li, m[2] + 1, true); return true end
+      end
+    end
+  end
+  needle.say("\"" .. w .. "\" isn't on this page")
+end
+needle.after("page.draw_line", function(_, view, doc, l, x, y)
+  if not find.word or view ~= needle.main then return end
+  for _, m in ipairs(matches_in(doc.lines[l], find.word)) do
+    local x1, x2 = view:x_of(l, m[1]), view:x_of(l, m[2] + 1)
+    nc.rect(x + x1, y + view:line_h() - 3, x2 - x1, 2, needle.look.text)
+  end
+end)
+local function ask_find(then_fn)
+  local doc = needle.main.doc
+  local start = doc:selected_text()
+  if start == "" or start:find("\n") then start = find.word or "" end
+  needle.ask { label = "Find: ", text = start,
+    suggest = function(text) find.word = text ~= "" and text or nil; nc.redraw(); return {} end,   -- lights up as you type
+    done = function(text) find.word = text ~= "" and text or nil; if then_fn then then_fn(text) else go(needle.main.doc) end end,
+    cancel = function() find.word = nil end }
+end
+DocView.command("editor:find", "Finds words on the page (every match lights up).", "ctrl+f", function() ask_find() end)
+DocView.command("editor:find-next", "The next match.", "f3", function(v, doc) go(doc) end)
+DocView.command("editor:find-before", "The match before.", "shift+f3", function(v, doc) go(doc, true) end)
+DocView.command("editor:find-off", "Stops lighting up matches.", "escape", function() if find.word then find.word = nil; nc.redraw() end end)
+DocView.command("editor:replace", "Replaces every match on the page (one undo puts them all back).", "ctrl+h", function()
+  ask_find(function(word)
+    if word == "" then return end
+    needle.ask { label = "Replace \"" .. word .. "\" with: ", done = function(with)
+      local doc, count = needle.main.doc, 0
+      doc:together(function()
+        for l = #doc.lines, 1, -1 do
+          local ms = matches_in(doc.lines[l], word)
+          for i = #ms, 1, -1 do
+            doc:set_cursor(l, ms[i][1]); doc:set_cursor(l, ms[i][2] + 1, true)
+            replacing = true
+            local ok, err = pcall(doc.insert, doc, with)
+            replacing = false
+            if not ok then error(err, 0) end
+            count = count + 1
+          end
+        end
+      end)
+      find.word = nil
+      needle.say(count .. " replaced" .. (count > 0 and " (Ctrl+Z puts them back)" or ""))
+    end }
+  end)
 end)

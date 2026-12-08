@@ -4,8 +4,7 @@
 
 local ext = ...                       -- this extension's own table: ext.name, ext.dir, ext.setting, ext.cleanup …
 
--- 1. a setting (shows in the extension menu, saved in ~/.config/needle/settings.txt as {{name}}.greeting)
-ext.setting("greeting", "Hello from {{name}}", "What {{name}} says.")
+-- 1. a setting: it's written in extension.txt (`setting: greeting = …`); read it with ext.get("greeting")
 
 -- 2. a command, and a key for it
 needle.command("{{name}}:hello", "Says hello.", function()

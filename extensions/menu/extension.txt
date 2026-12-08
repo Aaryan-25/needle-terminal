@@ -7,3 +7,5 @@ run: init.lua
 version: 1
 author: Needle
 key: ctrl+e
+setting: reload_on_save = true | Saving a file of an extension reloads that extension at once.
+setting: warn_at_start = true | Say on the bottom line when an extension failed to load.

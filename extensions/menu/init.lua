@@ -18,8 +18,6 @@ local tabs = loadfile(ext.file("tabs.lua"))(ext)
 local make = loadfile(ext.file("make.lua"))(ext)
 tabs.make = make
 
-ext.setting("reload_on_save", true, "Saving a file of an extension reloads that extension at once.")
-ext.setting("warn_at_start", true, "Say on the bottom line when an extension failed to load.")
 
 local Menu = needle.View:extend()
 Menu.name = "extension menu"
@@ -29,7 +27,17 @@ menu.last_key = ""
 
 local function open() return needle.views.top() == menu end
 local function current() return tabs[menu.tab] end
-local function items() return current().items() end
+menu.find = ""                                    -- "/" finds in the tab's list (by what each row says)
+local function items()
+  local all = current().items()
+  if menu.find == "" then return all end
+  local out, f = {}, menu.find:lower()
+  for _, it in ipairs(all) do
+    local a, b = current().label(it)
+    if (tostring(a) .. " " .. tostring(b or "")):lower():find(f, 1, true) then out[#out + 1] = it end
+  end
+  return out
+end
 local function chosen() return items()[menu.pick[menu.tab] or 1] end
 
 -- ------------------------------------------------------------------ drawing
@@ -129,7 +137,7 @@ function Menu:draw(x, y, w, h)
   nc.clip(x, y, w, h)
   -- the keys, and the last key's name
   nc.rect(x + 16, bottom + 6, w - 32, 1, look.dim)
-  font:text(current().keys, x + 16, bottom + 14, look.dim)
+  font:text((menu.find ~= "" and ("found: \"" .. menu.find .. "\" (Esc shows all) · ") or "/ find · ") .. current().keys, x + 16, bottom + 14, look.dim)
   font:text("Tab / 1-5 next tab · ↑↓ choose · PageUp/PageDown read · Esc close", x + 16, bottom + 14 + lh, look.dim)
   local k = "last key: " .. (self.last_key ~= "" and self.last_key or "–")
   font:text(k, x + w - 16 - font:width(k), bottom + 14 + lh, look.dim)
@@ -186,7 +194,14 @@ needle.command("menu", "Opens the extension menu.", function()
 end, function() return not needle.line.asking end)
 needle.key("ctrl+e", "menu")
 
-key("close", "escape", "Closes the extension menu.", function() needle.close_overlay(menu) end)
+key("close", "escape", "Clears what you found, or closes the extension menu.", function()
+  if menu.find ~= "" then menu.find = "" else needle.close_overlay(menu) end
+end)
+key("find", "/", "Finds in this tab's list: type, and the list narrows as you type.", function()
+  needle.ask { label = "Find in " .. current().title .. ": ", text = menu.find,
+    suggest = function(t) menu.find = t; menu.pick[menu.tab] = 1; nc.redraw(); return {} end,
+    done = function(t) menu.find = t end, cancel = function() menu.find = "" end }
+end)
 key("next-tab", "tab right", "Next tab.", function() menu.tab = menu.tab % #tabs + 1; menu.detail_top = 0 end)
 key("previous-tab", "shift+tab left", "Previous tab.", function() menu.tab = (menu.tab - 2) % #tabs + 1; menu.detail_top = 0 end)
 for i = 1, #tabs do key("tab-" .. i, tostring(i), "Tab " .. i .. ".", function() menu.tab, menu.detail_top = i, 0 end) end
@@ -243,7 +258,29 @@ needle.after("doc.save", function(ok, doc)
   end
 end)
 
+-- your extensions changed by another editor (or git pull): reloaded too. Their folders are watched.
+local watching, due = {}, {}
+local function watch_yours()
+  for _, r in ipairs(needle.extensions.list) do
+    if r.origin == "yours" and not watching[r.dir] then watching[r.dir] = needle.watch(r.dir) or false end
+  end
+end
+needle.on("file.changed", function(path)
+  if not ext.get("reload_on_save") or not (path:match("%.lua$") or path:match("extension%.txt$")) then return end
+  for _, r in ipairs(needle.extensions.list) do
+    if r.origin == "yours" and path:sub(1, #r.dir + 1) == r.dir .. "/" and r.status ~= "off" and r.status ~= "loading" and not due[r.name] then
+      due[r.name] = needle.later(0.3, function()             -- (an editor writes a file in a few steps: wait for the last)
+        due[r.name] = nil
+        local on = needle.extensions.reload(r.name)
+        needle.say(on and ("Reloaded " .. r.name .. " (changed on disk)") or ("Reloaded " .. r.name .. ": " .. r.status .. " (Ctrl+E)"), 6)
+      end)
+    end
+  end
+end)
+needle.on("extension.loaded", watch_yours)
+
 needle.on("start", function()
+  watch_yours()
   if not ext.get("warn_at_start") then return end
   local bad = {}
   for _, r in ipairs(needle.extensions.list) do if r.status == "failed" then bad[#bad + 1] = r.name end end

@@ -8,6 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
 #ifdef NEEDLE_HARFBUZZ
@@ -47,6 +50,84 @@ void font_fallback(Font *f, Font *other) {
 Font *font_fallback_of(Font *f) { return f->fallback; }
 
 /* ------------------------------------------------------------------ loading */
+/* Is it a font at all? stb_truetype trusts the file completely, so anything else (a text file, a picture)
+   would make it read past the end. This checks the shape before stb sees it: the tag, the table list, every
+   table inside the file, and the tables stb needs. (A font damaged inside its tables can still fool it.) */
+static uint32_t be32(const unsigned char *p) { return (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 | (uint32_t) p[2] << 8 | p[3]; }
+static bool looks_like_font(const unsigned char *d, long n) {
+    if (n < 12) return false;
+    uint32_t tag = be32(d), at = 0;
+    if (tag == 0x74746366) {                                   /* "ttcf": a collection: check its first font */
+        if (n < 16) return false;
+        at = be32(d + 12);
+        if (at > (uint32_t) n - 12) return false;
+        tag = be32(d + at);
+    }
+    if (tag != 0x00010000 && tag != 0x74727565 && tag != 0x4f54544f) return false;   /* 1.0, "true", "OTTO" */
+    unsigned tables = (unsigned) (d[at + 4] << 8 | d[at + 5]);
+    if (tables == 0 || (uint64_t) at + 12 + (uint64_t) tables * 16 > (uint64_t) n) return false;
+    bool cmap = false, head = false, hhea = false, hmtx = false, outlines = false;
+    for (unsigned i = 0; i < tables; i++) {
+        const unsigned char *e = d + at + 12 + i * 16;
+        uint64_t off = be32(e + 8), len = be32(e + 12);
+        if (off + len > (uint64_t) n) return false;
+        if (!memcmp(e, "cmap", 4)) cmap = true;
+        if (!memcmp(e, "head", 4)) head = len >= 54;
+        if (!memcmp(e, "hhea", 4)) hhea = len >= 36;
+        if (!memcmp(e, "hmtx", 4)) hmtx = true;
+        if (!memcmp(e, "glyf", 4) || !memcmp(e, "CFF ", 4)) outlines = true;
+    }
+    return cmap && head && hhea && hmtx && outlines;
+}
+
+/* stb_truetype also trusts what's inside the tables (glyph offsets, outlines, the character map), so a damaged
+   or hostile font could still make it read out of bounds once drawn. So a new font is first tried in a child
+   process: every character's glyph looked up, every glyph's outline read and drawn small. If the child crashes
+   (or takes over 5 s), the font is refused and Needle goes on. Each font is tried once per run (by its bytes). */
+static uint64_t tried_ok[64];
+static int tried_n = 0;
+static uint64_t fnv(const unsigned char *d, long n) {
+    uint64_t h = 1469598103934665603ULL;
+    for (long i = 0; i < n; i++) { h ^= d[i]; h *= 1099511628211ULL; }
+    return h;
+}
+static bool survives(const unsigned char *d, long n) {
+    uint64_t h = fnv(d, n) ^ (uint64_t) n;
+    for (int i = 0; i < tried_n; i++) if (tried_ok[i] == h) return true;
+    pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {                                            /* the child: try everything, then just exit */
+        alarm(5);
+        stbtt_fontinfo info;
+        if (!stbtt_InitFont(&info, d, stbtt_GetFontOffsetForIndex(d, 0))) _exit(1);
+        int glyphs = info.numGlyphs;
+        for (int cp = 0; cp < 0x30000; cp++) {
+            int g = stbtt_FindGlyphIndex(&info, cp);
+            if (g < 0 || g > glyphs) _exit(1);
+        }
+        float scale = stbtt_ScaleForPixelHeight(&info, 24);
+        unsigned char *buf = malloc(512 * 512);
+        if (!buf) _exit(1);
+        for (int g = 0; g < glyphs; g++) {
+            int adv, lsb, x0, y0, x1, y1;
+            stbtt_GetGlyphHMetrics(&info, g, &adv, &lsb);
+            stbtt_vertex *v;
+            int nv = stbtt_GetGlyphShape(&info, g, &v);
+            if (nv > 0) stbtt_FreeShape(&info, v);
+            stbtt_GetGlyphBitmapBox(&info, g, scale, scale, &x0, &y0, &x1, &y1);
+            int w = x1 - x0, h2 = y1 - y0;
+            if (w < 0 || h2 < 0 || w > 512 || h2 > 512) _exit(1);  /* (a 24 px letter is never that big) */
+            stbtt_MakeGlyphBitmap(&info, buf, w, h2, 512, scale, scale, g);
+        }
+        _exit(0);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) != pid) return false;
+    bool ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (ok) tried_ok[tried_n++ % 64] = h, tried_n = tried_n > 64 ? 64 : tried_n;
+    return ok;
+}
+
 Font *font_load(const char *path, float px) {
     if (!(px >= 1 && px <= 1000)) return NULL;                /* (also catches NaN) */
     FILE *f = fopen(path, "rb");
@@ -59,7 +140,7 @@ Font *font_load(const char *path, float px) {
     bool ok = n > 0 && fread(font->file, 1, n, f) == (size_t) n;
     font->file_len = n;
     fclose(f);
-    if (!ok || !stbtt_InitFont(&font->info, font->file, stbtt_GetFontOffsetForIndex(font->file, 0))) {
+    if (!ok || !looks_like_font(font->file, n) || !survives(font->file, n) || !stbtt_InitFont(&font->info, font->file, stbtt_GetFontOffsetForIndex(font->file, 0))) {
         free(font->file); free(font); return NULL;
     }
     font->scale = stbtt_ScaleForPixelHeight(&font->info, px);
@@ -90,6 +171,7 @@ void font_free(Font *f) {
 }
 
 int font_height(Font *f) { return f->height; }
+int font_ascent(Font *f) { return f->ascent; }
 
 /* ------------------------------------------------------------------ one letter */
 static Glyph *glyph(Font *f, unsigned cp) {

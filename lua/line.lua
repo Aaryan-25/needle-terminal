@@ -24,6 +24,7 @@ end
 -- asking while already asking: the first question is cancelled (its cancel runs), never silently dropped
 function needle.ask(q)
   q.text = q.text or ""
+  q.owner = touch.owner                                  -- its answers run as whoever asked (fences stay up)
   local before = needle.line.asking
   needle.line.asking = q
   if before and before.cancel then touch.guard(touch.owner, before.cancel, before.text) end
@@ -38,7 +39,7 @@ end, { args = "doc (the page's document, if any)", answer = "{ left = {…}, rig
 
 local function suggestions(q)
   if not q.suggest then return {} end
-  local ok, list = touch.guard(touch.owner, q.suggest, q.text)
+  local ok, list = touch.guard(q.owner or touch.owner, q.suggest, q.text)
   return (ok and type(list) == "table") and list or {}
 end
 
@@ -77,7 +78,7 @@ local function finish(how)
   needle.line.asking = nil
   nc.redraw()
   local fn = how == "done" and q.done or q.cancel
-  if fn then touch.guard(touch.owner, fn, q.text) end
+  if fn then touch.guard(q.owner or touch.owner, fn, q.text) end
 end
 needle.command("ask:answer", "Gives the answer to what the bottom line asks.", function() finish("done") end, asking)
 needle.command("ask:cancel", "Stops asking.", function() finish("cancel") end, asking)

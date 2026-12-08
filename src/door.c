@@ -100,6 +100,7 @@ static int l_font_text(lua_State *L) {
 }
 static int l_font_width(lua_State *L) { lua_pushinteger(L, font_width(*check_font(L), luaL_checkstring(L, 2))); return 1; }
 static int l_font_height(lua_State *L) { lua_pushinteger(L, font_height(*check_font(L))); return 1; }
+static int l_font_ascent(lua_State *L) { lua_pushinteger(L, font_ascent(*check_font(L))); return 1; }
 /* font:fallback(other_font): letters this font doesn't have are drawn with the other (Hindi, emoji …) */
 static int l_font_fallback(lua_State *L) {
     Font *self = *check_font(L);
@@ -484,7 +485,7 @@ static void kind(lua_State *L, const char *name, const luaL_Reg *methods, lua_CF
 }
 
 void door_open(lua_State *L) {
-    kind(L, "needle.font", (luaL_Reg[]){ {"text", l_font_text}, {"width", l_font_width}, {"height", l_font_height}, {"fallback", l_font_fallback},
+    kind(L, "needle.font", (luaL_Reg[]){ {"text", l_font_text}, {"width", l_font_width}, {"height", l_font_height}, {"ascent", l_font_ascent}, {"fallback", l_font_fallback},
         {"shape", l_font_shape}, {"glyphs", l_font_glyphs}, {NULL, NULL} }, l_font_gc);
     kind(L, "needle.picture", (luaL_Reg[]){ {"size", l_picture_size}, {"draw", l_picture_draw}, {NULL, NULL} }, l_picture_gc);
     kind(L, "needle.program", (luaL_Reg[]){ {"write", l_program_write}, {"read", l_program_read}, {"read_errors", l_program_read_errors},

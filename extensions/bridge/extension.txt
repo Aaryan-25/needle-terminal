@@ -5,3 +5,6 @@ kind: lua
 run: init.lua
 version: 1
 author: Needle
+setting: answer_ms = 300 | whole number 20 to 5000 | How long Needle waits for a program extension's before/replace answer (ms).
+setting: restarts = 3 | whole number 0 to 20 | How many times a program that crashed is started again (each time is in the journal).
+setting: wall = auto | one of auto, on, off | Run programs inside a wall (bubblewrap): auto = when bwrap is installed, on = never without one, off = never.

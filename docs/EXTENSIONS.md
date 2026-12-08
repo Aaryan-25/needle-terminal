@@ -24,9 +24,11 @@ There are two kinds:
 - **program**: Needle starts any program and talks to it with lines of text, through the **bridge** (an
   extension that gives this kind; any extension can give a kind of its own with `needle.extensions.give_kind`). Write it in
   Python, shell, C, Rust, anything. It can live in one of Mask's cages. Slower to talk to, and separate. It can do
-  nearly all a Lua extension can: hear any touch point, stop or replace one (Needle asks it and waits a moment
-  for the answer), make touch points of its own, add commands and keys, and draw its own panels. What it can't
-  do is reach inside Needle directly: everything goes through the bridge's messages.
+  most of what a Lua extension can: hear any touch point (with what changed, field by field), stop or replace one
+  (Needle asks it and waits a moment; a program too slow to answer isn't asked again for 10 s), make touch points
+  of its own, add commands, keys and settings, work on any open document, mark words and margins on the page,
+  and draw its own panels and full-window overlays. What it can't do is run code inside Needle: it can't replace
+  how a line is drawn or how the cursor moves (that's Lua's), and everything goes through the bridge's messages.
 
 The extensions that come with Needle live in Needle's own `extensions/` folder, made the same way, and can be
 turned off like any other (`needle --safe` starts with none of them: the bare notepad). One of yours with the
@@ -34,7 +36,8 @@ same name replaces it. They are:
 
 - **menu**: the extension menu (Ctrl+E)
 - **dashboard**: the start screen (`needle.dashboard.add{ title =, key =, run = }` adds an entry)
-- **manager**: extensions on and off, every setting, install from a Git link (Ctrl+,)
+- **settings**: every setting in one place, and an INFO tab for each extension (Ctrl+,)
+- **manager**: extensions on and off, install from a Git link, remove one of yours (Ctrl+Shift+X)
 - **keys**: change any key (Ctrl+Alt+K); kept in keys.txt, all back to normal when it's off
 - **files**: the folder tree on the left (`needle.files`; touch point `files.row` for what a row says)
 - **panels**: the area on the right; other extensions show their views there with
@@ -74,8 +77,50 @@ power: limited               lua only: a fenced world (its own folder only, no p
 power: full                  program only: may also run any Lua inside Needle (the "lua" call)
 key: ctrl+alt+h              just a note for people: its main key
 needle: 1.0                  the oldest Needle it works with (a newer one is needed: it fails, saying so)
+setting: speed = 3 | whole number 1 to 10 | How fast.     a setting (as many lines as you like; see below)
+network: yes                 program only: it may use the network (inside its wall; the default is no)
+reads: home                  program only: what it may read inside its wall: own (default), home, everything
 x_anything: …                your own fields: kept for your code (rec.x_anything), never called mistakes
 ```
+
+### Needle's core points, and the way out
+
+A Lua extension with `power: limited`, and a program without `power: full`, may hook Needle's core points
+(`doc.save`, `doc.open`, `open`, `key`, `command`, `text`, `quit`, `draw`, `layout`) with before and after, but
+not replace them: a save that silently does nothing, or every key swallowed, needs full trust. And whatever an
+extension does, **Ctrl+Shift+Escape** turns every extension off for this run (they're back next start); no
+extension can take that key.
+
+### The wall (programs)
+
+With bubblewrap (`bwrap`) installed, every program extension runs inside a wall: it sees the system's programs
+and libraries (read-only), its own folder and its data folder (`$NEEDLE_DATA`, where it keeps things and puts
+pictures it draws), an empty `/tmp`, and nothing else; no network. `network: yes` and `reads: home | everything`
+in its extension.txt ask for more, and the INFO tab in settings shows what it got. The setting `bridge.wall`
+is `auto` (a wall when bwrap is there), `on` (never without one) or `off`. Lua extensions run inside Needle:
+for them `power: limited` is a fence, not a wall.
+
+### Settings
+
+Write them in extension.txt, one line each: `setting: name = default | kind | what it does`. The kind may be left
+out (then it's guessed from the default). They show in settings (Ctrl+,) even while the extension is off, saved in
+`~/.config/needle/settings.txt` as `NAME.name`. Read one with `ext.get("name")` (Lua) or the `setting` call (a
+program). A wrong value is refused with the reason, in Ctrl+, and from `needle.set` (→ nil, why); one typed wrong
+in settings.txt is ignored (the default is used) and the journal says so.
+
+```
+on/off                      setting: pictures = true | on/off | Show pictures.
+number [A to B]             setting: glow = 0.35 | number 0 to 1 | Light around letters.
+whole number [A to B]       setting: width = 480 | whole number 200 to 3000 | Panel width, in pixels.
+one of a, b, c              setting: theme = mono | one of mono, colour | How it looks.
+  (add "a colour")          setting: phosphor = white | one of white, green, amber, a colour | Its light.
+colour                      setting: paper = #000000 | colour | The paper.      (#rgb, #rrggbb, #rrggbbaa)
+key  file  folder  words    setting: font = | file | A TTF file.
+```
+
+Changes work at once: a Lua extension gets the signal `setting.changed` (name, value), a program gets the line
+`setting <name> <value>`. (Settings made in code, `ext.setting(name, default, about [, kind])`, work the same,
+but only show once its code has run.)
 The name `needle` is taken: it's Needle's own.
 
 ## How an extension happens here
@@ -162,7 +207,7 @@ hooks       needle.before / after / replace / on (point, fn)   needle.call / emi
 commands    needle.command(name, about, fn [, when])           needle.key("ctrl+alt+x", name)
             needle.run(name, …)                                needle.commands.list / names() / keys_for(name)
 saying      needle.say(words [, seconds])                      needle.ask{label=, text=, done=fn, suggest=fn, cancel=fn}
-settings    needle.setting(name)  needle.set(name, value)      needle.settings.define(name, default, about)
+settings    needle.setting(name)  needle.set(name, value) → true | nil, why    needle.settings.define(name, default, about [, kind])
 documents   needle.main.doc (the page's document)             needle.open(path)   needle.show(doc)   needle.docs
             needle.Doc.moves[name] = function(doc, n) return l, c end   (a new way to move: doc:move(name))
             needle.DocView.command(name, about, "keys", fn(view, doc))   (a page command, with its keys)
@@ -187,7 +232,7 @@ A Lua extension also gets its own table as `...`:
 ```lua
 local ext = ...
 ext.name, ext.dir, ext.file("pic.png")
-ext.setting("speed", 3, "How fast.")      -- defines "NAME.speed" and gives its value
+ext.setting("speed", 3, "How fast.", "whole number 1 to 10")   -- in code (better: a `setting:` line in extension.txt)
 ext.get("speed"), ext.set("speed", 4)
 ext.cleanup(function() … end)             -- when it's turned off or reloaded (hooks/commands/keys go by themselves)
 ext.say("…"), ext.log("…")
@@ -316,7 +361,8 @@ log <words>                               event <point> <args…>
 on <touch point>                          run <command> <args…>
 command <name> <about>                    reply <id> ok <answers…>
 key <keys> <command>                      reply <id> error <why>
-setting <name> <default> <about>          ask <id> before|replace|do <point> <args…>
+setting <name> <default> <about> [kind]   ask <id> before|replace|do <point> <args…>
+                                          setting <name> <value>   (one of its settings changed)
 call <id> <what> <args…>                  panel-size <panel> <w> <h>
 before <point>                            panel-mouse <panel> <down|up|move> <x> <y> <button> <clicks>
 replace <point>                           panel-wheel <panel> <dx> <dy>
@@ -328,6 +374,9 @@ emit <name> <args…>
 panel <name> <left|right|top|bottom> <size>
 draw <name> <op> <op> …
 panel-keys <name> <keys…>
+overlay <name>  ·  overlay-close <name>   (a view over the whole window; draw on it like a panel)
+mark <doc> <line> <col> <col> <underline|box|back> <colour>
+margin <doc> <line> <colour> <words>  ·  marks-clear <doc>     (doc: its path; "" for the page shown)
 panel-close <name>
 bye
 ```

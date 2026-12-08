@@ -1,0 +1,8 @@
+name: languages
+about: Writing in other languages: finds a font for each language you write (Hindi to start), joins letters the way the script needs (with HarfBuzz), keeps the cursor and clicks right on those lines, and shows what an input method is typing.
+kind: lua
+run: init.lua
+version: 1
+author: Needle
+setting: list = hi | The languages you write, by code, by commas (hi, mr, pa, ar …).
+setting: fonts =  | Their fonts (TTF paths, by commas). Empty: ask the system for each language.

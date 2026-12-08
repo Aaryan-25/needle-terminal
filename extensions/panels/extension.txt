@@ -6,3 +6,5 @@ run: init.lua
 version: 1
 author: Needle
 key: ctrl+alt+o
+setting: width = 440 | whole number 120 to 3000 | How wide the panel area is, in pixels.
+setting: strip = 26 | whole number 10 to 80 | How wide the minimised strip is, in pixels.

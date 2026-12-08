@@ -37,7 +37,11 @@ function DocView.expand(s)
 end
 
 function DocView:line_h() return needle.look.font:height() + 2 end
-function DocView:x_of(l, c) return needle.look.font:width(DocView.expand(self.doc.lines[l]:sub(1, c - 1))) end
+-- DocView.measure(view, line_text, c): how wide the line's first c-1 bytes are drawn. An extension that draws lines
+-- differently (joined letters, other fonts) replaces DocView.measure so the cursor and clicks stay right.
+function DocView.measure(view, s, c) return needle.look.font:width(DocView.expand(s:sub(1, c - 1))) end
+DocView.plain_measure = DocView.measure
+function DocView:x_of(l, c) return DocView.measure(self, self.doc.lines[l], c) end
 function DocView:rows() return math.max(1, math.floor((self.h or 600) / self:line_h()) - 1) end
 
 -- the line and byte under a point on the screen
@@ -45,6 +49,15 @@ function DocView:spot(px, py)
   local doc = self.doc
   local l = math.max(1, math.min(#doc.lines, self.top + math.floor((py - self.y - 6) / self:line_h())))
   local s, want = doc.lines[l], px - self.text_x + self.left
+  if DocView.measure ~= DocView.plain_measure then     -- measured another way: ask it, letter by letter
+    local c = 1
+    while c <= #s do
+      local nxt = Doc.right_of(s, c)
+      if want < (DocView.measure(self, s, c) + DocView.measure(self, s, nxt)) / 2 then break end
+      c = nxt
+    end
+    return l, c
+  end
   local font, tw = needle.look.font, needle.look.tab_width
   local c, x, col = 1, 0, 0                            -- walk the line once, adding each letter's width
   while c <= #s do

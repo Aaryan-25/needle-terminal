@@ -8,7 +8,8 @@
 --   Needle     it uses needle.* like any extension (hooks, commands, keys, views, docks, timers, the glass …),
 --              but can't reach the parts that run other extensions: needle.extensions, needle.bridge,
 --              needle.touch, needle.settings (its own settings: ext.setting / ext.get / ext.set), the journal's
---              list, the menu. needle and nc themselves can't be changed by it.
+--              list, the menu, the sandbox, other extensions' commands. needle, nc, needle.Doc, needle.DocView,
+--              needle.View and needle.look can't be changed by it; it opens files only inside its folders.
 --   Lua        no debug, no package/require (use loadfile on its own files), no bytecode, no getmetatable on
 --              strings or on Needle's tables
 -- This is a fence, not a wall: it keeps a limited extension from doing most harm by mistake or by a simple
@@ -52,6 +53,24 @@ touch.before("doc.save", function(doc, path)
   end
 end)
 
+-- a limited extension may watch and stop Needle's core points, not replace them (a save that silently does
+-- nothing, every key swallowed …)
+table.insert(touch.may_hook, function(owner, point, how)
+  if sandbox.limited[owner] and how == "replace" and touch.CORE[point] then
+    return owner .. " has power: limited, so it can't replace " .. point .. " (before and after hooks are fine)"
+  end
+end)
+
+-- a limited extension opening a file outside its folders (through doc.open or open, however it asks): refused
+for _, point in ipairs { "doc.open", "open" } do
+  touch.before(point, function(path)
+    local who = touch.caller
+    if who and sandbox.limited[who] and not sandbox.inside(who, path) then
+      return needle.STOP, nil, who .. " has power: limited, so it can only open files inside its own folder"
+    end
+  end)
+end
+
 -- a table that can be read but not changed (needle, nc and friends, as a limited extension sees them)
 local function read_only(t, deny, extra, label)
   local seen = setmetatable({}, { __mode = "k" })
@@ -88,7 +107,24 @@ function sandbox.world(rec)
                        "type", "print", "rawequal", "rawlen", "rawget", "rawset", "setmetatable", "_VERSION" } do
     env[k] = _G[k]
   end
-  env.getmetatable = function(v) if type(v) ~= "table" then return nil end return getmetatable(v) end
+  -- metatables: only the ones it set itself (Needle's are its classes: Doc, DocView … reaching them changes Needle)
+  local its_own = setmetatable({}, { __mode = "k" })
+  env.setmetatable = function(t, mt)
+    local old = getmetatable(t)
+    if old ~= nil and not its_own[old] then error("setmetatable: that table is Needle's", 2) end
+    if mt then its_own[mt] = true end
+    return setmetatable(t, mt)
+  end
+  env.getmetatable = function(v)
+    if type(v) ~= "table" then return nil end
+    local mt = getmetatable(v)
+    if mt and its_own[mt] then return mt end
+    return nil
+  end
+  env.rawset = function(t, k, v)
+    if getmetatable(t) ~= nil and not its_own[getmetatable(t)] then error("rawset: that table is Needle's", 2) end
+    return rawset(t, k, v)
+  end
   env.collectgarbage = function(what) if what == "count" then return collectgarbage("count") end return 0 end
   env.math, env.table, env.utf8, env.coroutine = copy(math), copy(table), copy(utf8), copy(coroutine)
   env.string = copy(string, { dump = true })
@@ -124,10 +160,32 @@ function sandbox.world(rec)
   local views = needle.views
   env.needle = read_only(needle, {
     extensions = true, bridge = true, touch = true, settings = true, menu = true, services = true, commands = true,
+    sandbox = true,
   }, {
-    set = function(key, value)                           -- only its own settings
-      if type(key) ~= "string" or key:sub(1, #name + 1) ~= name .. "." then error("needle.set: " .. name .. " may only change its own settings (" .. name .. ".…)", 2) end
+    set = function(key, value)                           -- only its own settings, and only ones it defined
+      local s = type(key) == "string" and settings.list[key]
+      if not s or s.owner ~= name then error("needle.set: " .. name .. " may only change its own settings (" .. name .. ".…)", 2) end
       return settings.set(key, value)
+    end,
+    -- Needle's classes and look: usable, not changeable (a function put in them would later run as Needle)
+    Doc = read_only(needle.Doc, nil, { moves = read_only(needle.Doc.moves, nil, nil, "needle.Doc.moves") }, "needle.Doc"),
+    DocView = read_only(needle.DocView, nil, { new = function(_, ...) return needle.DocView:new(...) end }, "needle.DocView"),
+    View = read_only(needle.View, nil, nil, "needle.View"),
+    look = read_only(needle.look, nil, nil, "needle.look"),
+    key = function(keys, cmd)                            -- a key nobody else's command has (it can't take Ctrl+S)
+      for _, b in ipairs(needle.commands.keys[keys] or {}) do
+        local c = needle.commands.list[b.command]
+        if c and c.owner ~= name and not needle.commands.is_hidden(b) then
+          error("needle.key: " .. keys .. " is " .. b.command .. "'s; " .. name .. " has power: limited, so it can't take it", 2)
+        end
+      end
+      return needle.key(keys, cmd)
+    end,
+    unkey = function() error("needle.unkey isn't for extensions with power: limited", 2) end,
+    run = function(cmd, ...)                             -- its own commands, and Needle's; not other extensions'
+      local c = needle.commands.list[cmd]
+      if c and c.owner ~= name and c.owner ~= "needle" then error("needle.run: " .. name .. " has power: limited, so it can't run " .. cmd .. " (" .. c.owner .. "'s)", 2) end
+      return needle.run(cmd, ...)
     end,
     journal = read_only({ add = function(kind, _, text) return journal.add(kind, name, text) end }, nil, nil, "needle.journal"),
     open = only_inside(needle.open, "needle.open"),     -- (what YOU open, it may still read on the page)

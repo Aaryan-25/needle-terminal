@@ -13,7 +13,7 @@ def read(line):
     return [re.sub(r"\\(.)", unescape, part) for part in line.rstrip("\n").split("\t")]
 
 send("command", "{{name}}:count", "Counts the words on the page")
-send("key", "ctrl+alt+k", "{{name}}:count")
+send("key", "ctrl+alt+y", "{{name}}:count")
 
 for line in sys.stdin:
     words = read(line)

@@ -6,8 +6,6 @@
 -- The formatter gets 3 seconds (setting format.seconds); a cursor stays on the same line.
 
 local ext = ...
-ext.setting("on_save", false, "Format the page every time it's saved.")
-ext.setting("seconds", 3, "How long a formatter may take.")
 local DEFAULTS = {
   c = "clang-format", h = "clang-format", cpp = "clang-format", hpp = "clang-format",
   py = "black -q -", lua = "stylua -", sh = "shfmt", go = "gofmt", rs = "rustfmt --emit stdout",
@@ -19,7 +17,8 @@ for ending, cmd in pairs(DEFAULTS) do ext.setting(ending, cmd, "The formatter fo
 local function command_for(doc)
   local e = doc.path and doc.path:match("%.([%w]+)$")
   if not e then return nil, "this page has no file ending, so I don't know its language" end
-  local cmd = ext.get(e:lower())
+  local cmd = e:lower() ~= "on_save" and e:lower() ~= "seconds" and ext.get(e:lower()) or nil
+  if type(cmd) ~= "string" then cmd = nil end
   if not cmd or cmd == "" then return nil, "no formatter set for ." .. e .. " (setting format." .. e:lower() .. ")" end
   return cmd
 end
@@ -63,8 +62,10 @@ local function format(doc, quiet)
   tidy = tidy:gsub("\n$", "")
   if tidy == doc:text() then if not quiet then needle.say("Already tidy") end return true end
   local l = doc.l
-  doc:remove(1, 1, #doc.lines, #doc.lines[#doc.lines] + 1)
-  doc:insert(tidy)
+  doc:together(function()                              -- one Ctrl+Z puts it back as it was
+    doc:remove(1, 1, #doc.lines, #doc.lines[#doc.lines] + 1)
+    doc:insert(tidy)
+  end)
   doc:set_cursor(math.min(l, #doc.lines), 1)
   if not quiet then needle.say("Formatted with " .. cmd:match("^%S+")) end
   return true

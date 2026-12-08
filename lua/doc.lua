@@ -18,6 +18,15 @@ local touch = require "touch"
 
 local Doc = {}
 Doc.__index = Doc
+-- an extension with power: limited can't put its own function in place of a document's (doc.save = …):
+-- that would run instead of Needle's, past every hook and fence
+Doc.__newindex = function(t, k, v)
+  local who = touch.owner
+  if type(Doc[k]) == "function" and needle.sandbox and needle.sandbox.limited[who] then
+    error("a document's " .. tostring(k) .. " can't be replaced by " .. tostring(who) .. " (power: limited)", 2)
+  end
+  rawset(t, k, v)
+end
 
 function Doc.new(path)
   local d = setmetatable({ lines = { "" }, l = 1, c = 1, path = path, crlf = false,
@@ -41,9 +50,22 @@ function Doc.right_of(s, c)
   while c <= #s and is_middle(s:byte(c)) do c = c + 1 end
   return c
 end
-local function letters_before(s, c) return utf8.len(s, 1, c - 1) or c - 1 end
+-- letters are counted the same way left_of / right_of step, so broken UTF-8 (Latin-1, binary) never errors:
+-- a byte that isn't in the middle of a letter starts one
+local function letters_before(s, c)
+  local n = 0
+  for i = 1, math.min(c - 1, #s) do if i == 1 or not is_middle(s:byte(i)) then n = n + 1 end end
+  return n
+end
 local function byte_of_letter(s, n)                    -- the byte where letter n+1 starts
-  return utf8.offset(s, n + 1) or #s + 1
+  local seen = 0
+  for i = 1, #s do
+    if i == 1 or not is_middle(s:byte(i)) then
+      if seen == n then return i end
+      seen = seen + 1
+    end
+  end
+  return #s + 1
 end
 
 -- ------------------------------------------------------------------ reading
@@ -111,7 +133,7 @@ local function remember(doc, step, join)
   local now = nc.time()
   local last = doc.undo_list[#doc.undo_list]
   local same = last and (join or (now - last.time < 0.8 and last.kind == step.kind and not doc.break_group))
-  step.group = same and last.group or now
+  step.group = doc.together_group or (same and last.group or now)
   step.time = now
   next_id = next_id + 1
   step.id = next_id
@@ -146,6 +168,15 @@ local function replay(doc, from, to, redoing)
   doc.change = top and top.id or 0
   for _, ch in ipairs(changes) do touch.emit("doc.changed", doc, ch) end
   return true
+end
+-- doc:together(fn): every change fn makes is one step of undo (replace all, a formatter …)
+function Doc:together(fn)
+  if self.together_group then return fn() end
+  next_id = next_id + 1
+  self.together_group = "together-" .. next_id
+  local ok, err = pcall(fn)
+  self.together_group, self.break_group = nil, true
+  if not ok then error(err, 0) end
 end
 function Doc:undo() return replay(self, self.undo_list, self.redo_list) end
 function Doc:redo() return replay(self, self.redo_list, self.undo_list, true) end
@@ -232,7 +263,7 @@ end
 
 function Doc:set_cursor(l, c, select)
   self.want = nil
-  if select then self.al, self.ac = self.al or self.l, self.ac or self.c else self.al = nil end
+  if select then if not self.al then self.al, self.ac = self.l, self.c end else self.al = nil end   -- (a stale ac never leaks in)
   self.l, self.c = self:clamp(l, c)
   self.break_group = true
   touch.emit("doc.moved", self)

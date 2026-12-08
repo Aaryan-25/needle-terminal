@@ -9,17 +9,6 @@
 -- Clicks are bent the same way as the picture, so you click what you see.
 
 local ext = ...
-ext.setting("on", false, "The CRT screen is on.")
-ext.setting("curvature", 0.06, "How much the glass bulges (0 = flat).")
-ext.setting("scanlines", 0.30, "How dark the lines between rows are (0 = none).")
-ext.setting("glow", 0.35, "Light bleeding around letters (0 = none).")
-ext.setting("burn_in", 0.55, "How slowly old letters fade (0 = at once, 0.9 = very slowly).")
-ext.setting("flicker", 0.04, "How much the brightness trembles (0 = steady).")
-ext.setting("static", 0.05, "Noise over the screen (0 = none).")
-ext.setting("fringes", 1.0, "Red and blue edges, in pixels (0 = none).")
-ext.setting("brightness", 1.0, "Overall brightness.")
-ext.setting("vignette", 0.35, "Darker corners (0 = none).")
-ext.setting("phosphor", "white", "The colour of the light: white, green, amber, or #rrggbb.", { "white", "green", "amber" })
 
 local SHADER = [[
 uniform float crt_curve; uniform float crt_scan; uniform float crt_glow; uniform float crt_burn;
@@ -72,6 +61,26 @@ local function values()
   local t = tint(); nc.glass_value("crt_tint", t[1], t[2], t[3])
 end
 
+-- the presets of the old Needle's CRT (default/mods/crt/presets), as values of these settings
+local PRESETS = {
+  amber = { phosphor = "#ffb000", curvature = 0.06, scanlines = 0.5, glow = 0.5, burn_in = 0.4, flicker = 0.04, static = 0.05, fringes = 0.6, brightness = 1.15, vignette = 0.4 },
+  clean = { phosphor = "#f2efe6", curvature = 0.0, scanlines = 0.0, glow = 0.0, burn_in = 0.0, flicker = 0.0, static = 0.0, fringes = 0.0, brightness = 1.1, vignette = 0.0 },
+  dos = { phosphor = "#d8d8e8", curvature = 0.045, scanlines = 0.35, glow = 0.3, burn_in = 0.15, flicker = 0.02, static = 0.025, fringes = 0.4, brightness = 1.1, vignette = 0.35 },
+  futuristic = { phosphor = "#4fd8ff", curvature = 0.0, scanlines = 0.2, glow = 0.8, burn_in = 0.3, flicker = 0.0, static = 0.0, fringes = 0.8, brightness = 1.15, vignette = 0.0 },
+  green = { phosphor = "#33ff66", curvature = 0.054, scanlines = 0.5, glow = 0.55, burn_in = 0.45, flicker = 0.032, static = 0.04, fringes = 0.4, brightness = 1.1, vignette = 0.4 },
+  mainframe = { phosphor = "#46ff8c", curvature = 0.015, scanlines = 0.45, glow = 0.4, burn_in = 0.2, flicker = 0.012, static = 0.015, fringes = 0.2, brightness = 1.15, vignette = 0.25 },
+  shadow = { phosphor = "#f2efe6", curvature = 0.036, scanlines = 0.4, glow = 0.35, burn_in = 0.25, flicker = 0.024, static = 0.03, fringes = 0.4, brightness = 1.1, vignette = 0.35 },
+  vintage = { phosphor = "#ffcf7a", curvature = 0.105, scanlines = 0.65, glow = 0.7, burn_in = 0.6, flicker = 0.1, static = 0.125, fringes = 1.6, brightness = 1.1, vignette = 0.6 },
+}
+local setting_preset = false
+local function use_preset(name)
+  local p = PRESETS[name]
+  if not p then return end
+  setting_preset = true
+  for k, v in pairs(p) do ext.set(k, v) end
+  setting_preset = false
+end
+
 local function apply()
   if not ext.get("on") then needle.glass(nil); needle.animate(false) return true end
   if not nc.gpu() then needle.say("No GPU here, so no CRT glass (Needle is drawing plain)"); return false end
@@ -84,7 +93,10 @@ local function apply()
   return true
 end
 
-needle.on("setting.changed", function(name) if name:match("^crt%.") then apply() end end)
+needle.on("setting.changed", function(name, value)
+  if name == "crt.preset" then use_preset(value) end
+  if name:match("^crt%.") and not setting_preset then apply() end
+end)
 needle.command("crt:toggle", "Turns the CRT screen on or off.", function()
   ext.set("on", not ext.get("on"))                     -- (apply runs, and says what went wrong, if anything)
   if nc.gpu() then needle.say("CRT " .. (ext.get("on") and "on" or "off")) end

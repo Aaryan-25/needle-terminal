@@ -1,134 +1,100 @@
--- manager: the extension manager, and every setting in one place.
---   Ctrl+, opens it. On the left: "Needle" (its own settings, like the look) and every extension, on or off.
---   On the right: the chosen one's settings, each with what it does.
---   Keys:  ↑ ↓ choose · Tab / ← → between the two sides · Space turn the extension on/off · Enter change the
---          setting (on/off flips; choices go round; words and numbers are asked) · Delete back to its default ·
---          I install from a Git link · X remove one of yours (moved to ~/.config/needle/removed) · Esc close
--- The extension menu (Ctrl+E) is for seeing how extensions work; this is for choosing what you want.
+-- manager: the extension manager. Ctrl+Shift+X opens it.
+--   On the left: every extension, on or off. On the right: what the chosen one is.
+--   Keys:  ↑ ↓ choose · Space turn it on/off · Enter its info and settings (the settings extension, Ctrl+,) ·
+--          I install from a Git link · U update one installed from Git · X remove one of yours (moved to ~/.config/needle/removed) · Esc close
+-- The extension menu (Ctrl+E) is for seeing how extensions work; this is for choosing which ones you have.
 
 local ext = ...
-local E, S = needle.extensions, needle.settings
+local E = needle.extensions
 
 local M = needle.View:extend()
 M.name = "manager"
 local view = M:new()
-view.side, view.left, view.right = 1, 1, 1
+view.left = 1
 
-local function groups()                                -- "Needle", then every extension
-  local out = { { name = "Needle", owner = "needle" } }
+local function groups()                                -- every extension
+  local out = {}
   for _, r in ipairs(E.list) do out[#out + 1] = { name = r.name, owner = r.name, rec = r } end
   return out
 end
-local function settings_of(g) return S.of(g.owner) end
 local function chosen_group() local gs = groups(); view.left = math.max(1, math.min(view.left, #gs)); return gs[view.left] end
-local function chosen_setting()
-  local list = settings_of(chosen_group())
-  view.right = math.max(1, math.min(view.right, #list))
-  return list[view.right], list
-end
-
-local function show(v)
-  if type(v) == "boolean" then return v and "on" or "off" end
-  return tostring(v)
-end
 
 function M:draw(x, y, w, h)
   local font, look = needle.look.font, needle.look
   local lh = font:height() + 4
   nc.rect(x, y, w, h, look.background)
-  font:text("EXTENSIONS AND SETTINGS", x + 16, y + 12, look.text)
+  font:text("EXTENSIONS", x + 16, y + 12, look.text)
   local top = y + 20 + lh * 2
   local bottom = y + h - needle.views.line_height() - lh * 3
   local lw = math.floor(w * 0.32)
-  -- left: the groups
+  -- left: every extension, on or off
   local gs = groups()
-  for i, g in ipairs(gs) do
-    local ry = top + (i - 1) * lh
+  local first = math.max(1, view.left - math.floor((bottom - top) / lh) + 1)
+  for i = first, #gs do
+    local g, ry = gs[i], top + (i - first) * lh
     if ry + lh > bottom then break end
     local picked = i == view.left
-    if picked then nc.rect(x + 8, ry, lw - 8, lh, view.side == 1 and look.text or look.dim) end
+    if picked then nc.rect(x + 8, ry, lw - 8, lh, look.text) end
     local color = picked and look.background or look.text
     font:text(g.name, x + 16, ry + 2, color)
-    local status = g.rec and g.rec.status or ""
+    local status = g.rec.status or ""
     font:text(status, x + lw - 12 - font:width(status), ry + 2, picked and color or look.dim)
   end
-  -- right: its settings
+  -- right: what the chosen one is
   local g = chosen_group()
   local rx, rw = x + lw + 20, w - lw - 36
   nc.rect(rx - 10, top, 1, bottom - top, look.dim)
-  if g.rec then font:text(g.rec.about or "", rx, top - lh, look.dim) end
-  local _, list = chosen_setting()
-  local ry = top
-  for i, s in ipairs(list) do
-    if ry + lh * 2 > bottom then break end
-    local picked = i == view.right and view.side == 2
-    if picked then nc.rect(rx - 6, ry, rw, lh * 2, look.text) end
-    local color = picked and look.background or look.text
-    local value = S.get(s.name)
-    local changed = S.saved[s.name] ~= nil and value ~= s.default
-    font:text(s.name:gsub("^[^%.]+%.", "") .. " = " .. show(value) .. (changed and "   (changed)" or ""), rx, ry + 2, color)
-    nc.clip(rx, ry, rw - 12, lh * 2)
-    font:text(s.about or "", rx + 16, ry + lh + 1, picked and color or look.dim)
-    nc.clip(x, y, w, h)
-    ry = ry + lh * 2 + 4
+  if g then
+    local r = g.rec
+    font:text(r.name .. "   " .. r.status .. (r.origin == "yours" and "   (yours)" or "   (comes with Needle)"), rx, top + 2, look.text)
+    local ry, line = top + lh * 2, ""
+    for word in tostring(r.about or ""):gmatch("%S+") do
+      local try = line == "" and word or (line .. " " .. word)
+      if font:width(try) > rw and line ~= "" then font:text(line, rx, ry, look.dim); ry, line = ry + lh, word else line = try end
+    end
+    font:text(line, rx, ry, look.dim)
+    if r.status ~= "on" and r.status ~= "off" and r.why then font:text(tostring(r.why), rx, ry + lh * 2, look.error or "#ff6060") end
   end
-  if #list == 0 then font:text("(no settings)", rx, top + 2, look.dim) end
   nc.rect(x + 16, bottom + 6, w - 32, 1, look.dim)
-  font:text("↑↓ choose · Tab other side · Space on/off · Enter change · Delete default · I install from Git · X remove · Esc close", x + 16, bottom + 14, look.dim)
+  font:text("↑↓ choose · Space on/off · Enter its info and settings · I install from Git · U update · X remove · Esc close", x + 16, bottom + 14, look.dim)
 end
 
 function M:mouse(kind, mx, my, button, clicks)
   if kind ~= "down" then return end
   local lh = needle.look.font:height() + 4
   local top = self.y + 20 + lh * 2
+  local bottom = self.y + self.h - needle.views.line_height() - lh * 3
   if mx < self.x + math.floor(self.w * 0.32) then
-    local i = math.floor((my - top) / lh) + 1
-    if groups()[i] then view.side, view.left, view.right = 1, i, 1 end
-  else
-    local i = math.floor((my - top) / (lh * 2 + 4)) + 1
-    if settings_of(chosen_group())[i] then
-      view.side, view.right = 2, i
-      if clicks == 2 then needle.run("manager:change") end
+    local first = math.max(1, view.left - math.floor((bottom - top) / lh) + 1)
+    local i = math.floor((my - top) / lh) + first
+    if my >= top and groups()[i] then
+      view.left = i
+      if clicks == 2 then needle.run("manager:settings") end
     end
   end
   nc.redraw()
 end
 
 -- ------------------------------------------------------------------ doing things
-local function change(s)
-  local v = S.get(s.name)
-  if type(v) == "boolean" then S.set(s.name, not v) return end
-  if s.choices then                                    -- go round the choices
-    local at = 1
-    for i, c in ipairs(s.choices) do if c == v then at = i end end
-    S.set(s.name, s.choices[at % #s.choices + 1])
-    return
-  end
-  needle.ask { label = s.name .. " = ", text = show(v), done = function(answer)
-    if type(s.default) == "number" and not tonumber(answer) then return needle.say(s.name .. " needs a number") end
-    S.set(s.name, answer)
-    needle.say(s.name .. " = " .. answer)
-  end }
-end
-
 local function install()
   needle.ask { label = "Install from a Git link: ", done = function(url)
-    url = url:match("^%s*(.-)%s*$")
+    url = url:match("^%s*(.-)%s*$"):gsub("/+$", "")
     if url == "" then return end
-    local name = url:match("([^/]+)$"):gsub("%.git$", "")
-    if not name:match("^[%w_%-]+$") then return needle.say("I can't make a name from that link") end
+    local name = (url:match("([^/:]+)$") or ""):gsub("%.git$", "")
+    if not name:match("^[%w_][%w_%-]*$") then return needle.say("I can't make a name from that link") end
     local dest = nc.config_dir .. "/extensions/" .. name
     if nc.info(dest) then return needle.say(name .. " is already there: " .. dest) end
     nc.make_folder(nc.config_dir .. "/extensions")
     local p, why = nc.run({ "git", "clone", "--depth", "1", url, dest })
     if not p then return needle.say("Couldn't start git: " .. tostring(why)) end
     needle.say("Installing " .. name .. " …", 30)
-    local t
+    local t, outs, errs = nil, {}, {}
     t = needle.every(0.2, function()
       local alive, code = p:alive()
+      outs[#outs + 1] = p:read(); errs[#errs + 1] = p:read_errors()   -- read as it goes: a full pipe would stop git
       if alive then return end
       t:stop()
-      local err = p:read_errors() or ""
+      local err = table.concat(errs)
       p:close()
       if code ~= 0 then return needle.say("Install failed: " .. (err:match("[^\n]+") or ("git exit code " .. code)), 10) end
       E.find_new()
@@ -162,16 +128,11 @@ local function vcmd(name, about, keys, fn)
   for k in keys:gmatch("[^ ]+") do needle.key(k, "manager:" .. name) end
 end
 vcmd("close", "Closes the manager.", "escape", function() needle.close_overlay(view) end)
-vcmd("side", "The other side.", "tab left right shift+tab", function() view.side = view.side == 1 and 2 or 1 end)
-vcmd("up", "The one above.", "up", function()
-  if view.side == 1 then view.left, view.right = math.max(1, view.left - 1), 1 else view.right = math.max(1, view.right - 1) end
-end)
-vcmd("down", "The one below.", "down", function()
-  if view.side == 1 then view.left, view.right = view.left + 1, 1 else view.right = view.right + 1 end
-end)
+vcmd("up", "The one above.", "up", function() view.left = math.max(1, view.left - 1) end)
+vcmd("down", "The one below.", "down", function() view.left = view.left + 1 end)
 vcmd("switch", "Turns the chosen extension on or off.", "space", function()
   local g = chosen_group()
-  if not g.rec then return end
+  if not g then return end
   if g.rec.name == ext.name then return needle.say("This is the manager itself") end
   if g.rec.status == "on" then E.turn_off(g.rec.name); needle.say(g.rec.name .. " is off")
   else
@@ -179,24 +140,44 @@ vcmd("switch", "Turns the chosen extension on or off.", "space", function()
     needle.say(on and (g.rec.name .. " is on") or (g.rec.name .. ": " .. g.rec.status .. ", " .. tostring(g.rec.why)), 6)
   end
 end)
-vcmd("change", "Changes the chosen setting.", "return", function()
-  if view.side == 1 then view.side = 2 return end
-  local s = chosen_setting()
-  if s then change(s) end
-end)
-vcmd("default", "Puts the chosen setting back to its default.", "delete", function()
-  local s = chosen_setting()
-  if view.side == 2 and s then S.saved[s.name] = nil; S.write(); needle.emit("setting.changed", s.name, s.default); needle.say(s.name .. " is back to " .. show(s.default)) end
+vcmd("settings", "Opens the chosen extension's info and settings (the settings extension).", "return", function()
+  local g = chosen_group()
+  if not g then return end
+  if not needle.commands.list["settings"] then return needle.say("The settings extension is off: Space on it turns it on") end
+  needle.close_overlay(view)
+  needle.run("settings", g.rec.name)
 end)
 vcmd("install", "Installs an extension from a Git link.", "i", install)
+vcmd("update", "Updates the chosen extension from where it was installed (git pull), then reloads it.", "u", function()
+  local g = chosen_group()
+  if not g then return end
+  local r = g.rec
+  if r.origin ~= "yours" or not nc.info(r.dir .. "/.git") then return needle.say(r.name .. " wasn't installed from Git: nothing to update from") end
+  local p, why = nc.run({ "git", "-C", r.dir, "pull", "--ff-only" })
+  if not p then return needle.say("Couldn't start git: " .. tostring(why)) end
+  needle.say("Updating " .. r.name .. " …", 30)
+  local t, outs, errs = nil, {}, {}
+  t = needle.every(0.2, function()
+    local alive, code = p:alive()
+    outs[#outs + 1] = p:read(); errs[#errs + 1] = p:read_errors()   -- read as it goes: a full pipe would stop git
+    if alive then return end
+    t:stop()
+    local out, err = table.concat(outs), table.concat(errs)
+    p:close()
+    if code ~= 0 then return needle.say("Update failed: " .. (err:match("[^\n]+") or ("git exit code " .. code)), 10) end
+    if out:find("Already up to date", 1, true) then return needle.say(r.name .. " is already up to date") end
+    E.reload(r.name)
+    needle.journal.add("info", r.name, "updated: " .. (out:match("[^\n]+") or ""))
+    needle.say(r.name .. " updated and reloaded. Read what changed if you didn't write it.", 8)
+  end)
+end)
 vcmd("remove", "Removes the chosen extension (if it's yours).", "x", function()
   local g = chosen_group()
   if g.rec then remove(g.rec) end
 end)
 
-needle.command("manager", "Opens the extension manager and settings.", function()
+needle.command("manager", "Opens the extension manager: on and off, install, remove.", function()
   needle.extensions.find_new()
-  view.side = 1
   needle.overlay(view)
 end, function() return not needle.line.asking end)
-needle.key("ctrl+,", "manager")
+needle.key("ctrl+shift+x", "manager")

@@ -21,3 +21,8 @@ E.reload("keys")
 test.check(needle.commands.keys_for("save"):find("ctrl+alt+w", 1, true) and not needle.commands.keys_for("save"):find("ctrl+s", 1, true), "keys.txt is put back when it loads")
 E.turn_off("keys")
 test.check(needle.commands.keys_for("save") == "ctrl+s", "turned off: every key back to normal")
+-- two extensions' commands that work everywhere, on one key: the journal says so
+needle.command("clash-a", "a", function() end); needle.key("ctrl+alt+f12", "clash-a")
+needle.touch.guard("someone-else", function() needle.command("clash-b", "b", function() end); needle.key("ctrl+alt+f12", "clash-b") end)
+E.turn_on("keys"); needle.run("keys:clashes")
+test.check(test.journal_has("two commands on one key"), "a key used twice by two commands is reported")

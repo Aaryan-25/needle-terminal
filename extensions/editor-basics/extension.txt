@@ -4,3 +4,9 @@ kind: lua
 run: init.lua
 version: 1
 author: Needle
+setting: line_numbers = true | Line numbers on the left of the page.
+setting: current_line = true | A faint band behind the line the cursor is on.
+setting: brackets = true | Underline the bracket next to the cursor and its partner.
+setting: auto_indent = true | Enter keeps the indent (and adds one after an opening bracket).
+setting: close_pairs = true | Typing ( [ { " ' adds the closing one.
+setting: indent = tab | one of tab, 2, 3, 4, 8 | What one indent is: tab, or a number of spaces (2, 4 …).

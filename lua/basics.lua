@@ -28,8 +28,9 @@ end
 touch.signal("page.shown", "A document was put on a page.", { args = "view, doc" })
 
 touch.action("open", "Opens a file on the page.", function(path)
+  local real = nc.real_path(path) or path              -- the same file however it's named (links, "..", ./)
   for _, d in ipairs(needle.docs) do                   -- already open: just show it
-    if d.path == path then needle.show(d) return d end
+    if d.path and (d.path == path or (nc.real_path(d.path) or d.path) == real) then needle.show(d) return d end
   end
   local doc, why = Doc.open(path)
   if not doc then needle.say("Can't open: " .. tostring(why), 6) return nil, why end

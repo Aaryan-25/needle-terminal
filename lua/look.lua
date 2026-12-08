@@ -9,15 +9,15 @@ local touch = require "touch"
 
 local look = {}
 
-settings.define("look.font", "", "A TTF file to write with. Empty: fonts/needle.ttf, else your system's monospace font.")
-settings.define("look.font_size", 17, "How big the letters are, in pixels.")
+settings.define("look.font", "", "A TTF file to write with. Empty: fonts/needle.ttf, else your system's monospace font.", "file")
+settings.define("look.font_size", 17, "How big the letters are, in pixels.", "whole number 4 to 300")
 settings.define("look.background", "#000000", "The paper.")
 settings.define("look.text", "#ffffff", "The letters.")
 settings.define("look.dim", "#8c8c8c", "Quiet things: the bottom line, hints.")
 settings.define("look.selection", "#ffffff38", "Behind selected words.")
 settings.define("look.cursor", "#ffffff", "The cursor.")
 settings.define("look.line_background", "#101010", "Behind the bottom line.")
-settings.define("look.tab_width", 4, "How many spaces a tab looks like.")
+settings.define("look.tab_width", 4, "How many spaces a tab looks like.", "whole number 1 to 16")
 
 -- the first font that exists: the setting, fonts/needle.ttf, the system's monospace, then common places
 local function find_font()

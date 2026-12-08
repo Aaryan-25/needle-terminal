@@ -4,5 +4,9 @@ about: Says hello. (Write here what your extension does: the extension menu show
 kind: lua
 run: init.lua
 version: 1
+# A setting: shown in Ctrl+, (even while this is off), saved in ~/.config/needle/settings.txt as {{name}}.greeting.
+#   setting: name = default | kind | what it does      kinds: on/off, number 0 to 1, whole number 1 to 10,
+#   one of a, b, c, colour, key, file, folder, words (leave the kind out and it's guessed from the default)
+setting: greeting = Hello from {{name}} | words | What {{name}} says.
 # needs: other-extension, another-one     (they load first; if one is off, this one waits)
 # power: limited     (fenced: only its own folder, no programs, can't reach other extensions)

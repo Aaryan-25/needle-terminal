@@ -20,8 +20,6 @@
 -- Touch points it makes: "panels.opened" (panel), "panels.closed" (panel).
 
 local ext = ...
-ext.setting("width", 440, "How wide the panel area is, in pixels.")
-ext.setting("strip", 26, "How wide the minimised strip is, in pixels.")
 
 local panels = { list = {}, active = nil, minimised = false }
 needle.panels = panels

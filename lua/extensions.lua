@@ -31,7 +31,7 @@ ext.places = {
 }
 local off_file = nc.config_dir .. "/extensions-off.txt"
 local FIELDS = { name = true, about = true, kind = true, run = true, needs = true, version = true, author = true,
-                 power = true, key = true, needle = true }
+                 power = true, key = true, needle = true, setting = true, network = true, reads = true }
 -- "needle" is Needle's own name for what it owns: an extension with that name would take the core away with it
 local RESERVED = { needle = true }
 
@@ -61,6 +61,20 @@ function ext.read_about(dir, folder_name)
         a[k] = v                                         -- x_anything: the extension's own fields, kept for it
       elseif not FIELDS[k] then
         a.problems[#a.problems + 1] = { where = "extension.txt:" .. n, text = "\"" .. k .. "\" isn't a field Needle knows (ignored; your own fields start with x_)" }
+      elseif k == "setting" then
+        -- setting: timeout = 20 | whole number 1 to 120 | Seconds to wait for a site.   (the kind may be left out)
+        local name, rest = v:match("^([%w_%-]+)%s*=%s*(.*)$")
+        local parts = {}
+        for part in ((rest or "") .. "|"):gmatch("(.-)|") do parts[#parts + 1] = part:gsub("^%s+", ""):gsub("%s+$", "") end
+        if not name or #parts < 2 or #parts > 3 then
+          a.problems[#a.problems + 1] = { where = "extension.txt:" .. n, text = "a setting is written `setting: name = default | kind | what it does` (the kind may be left out)" }
+        else
+          local default, kind, about = parts[1], #parts == 3 and parts[2] or nil, parts[#parts]
+          local ok, why = settings.kind(kind, settings.parse(default))
+          if not ok then a.problems[#a.problems + 1] = { where = "extension.txt:" .. n, text = "setting " .. name .. ": " .. why } end
+          a.settings = a.settings or {}
+          a.settings[#a.settings + 1] = { name = name, default = settings.parse(default), kind = ok and kind or nil, about = about, line = n }
+        end
       elseif k == "needs" then
         for need in v:gmatch("[^,%s]+") do a.needs[#a.needs + 1] = need end
       else
@@ -80,6 +94,10 @@ function ext.read_about(dir, folder_name)
   elseif not a.run then
     a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "kind is " .. a.kind .. ", but there's no `run:` line saying what to start" }
   end
+  if type(a.name) ~= "string" or not a.name:match("^[%w_][%w_%-]*$") then   -- a name is also a folder: no / or ..
+    a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "a name is letters, digits, - and _ (not \"" .. tostring(a.name) .. "\")" }
+    a.name = (tostring(folder_name or "bad")):gsub("[^%w_%-]", "_")
+  end
   if RESERVED[a.name] then
     a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "\"" .. a.name .. "\" is Needle's own name: give it another" }
   end
@@ -91,6 +109,14 @@ function ext.read_about(dir, folder_name)
       a.problems[#a.problems + 1] = { fatal = true, where = "extension.txt", text = "needs Needle " .. a.needle .. " or newer (this is " .. needle.version .. ")" }
     end
   end
+  -- what a program may reach when it runs inside a wall (see the bridge): network: yes · reads: own | home | everything
+  a.network = a.network == "yes" and "yes" or (a.network == nil or a.network == "no") and "no" or (function()
+    a.problems[#a.problems + 1] = { where = "extension.txt", text = "network is yes or no (using no)" }; return "no" end)()
+  if a.reads ~= nil and a.reads ~= "own" and a.reads ~= "home" and a.reads ~= "everything" then
+    a.problems[#a.problems + 1] = { where = "extension.txt", text = "reads is own, home or everything (using own)" }
+    a.reads = nil
+  end
+  a.reads = a.reads or "own"
   if a.power ~= "normal" and a.power ~= "full" and a.power ~= "limited" then
     a.problems[#a.problems + 1] = { where = "extension.txt", text = "power must be limited, normal or full (using normal)" }
     a.power = "normal"
@@ -120,6 +146,13 @@ local function write_off(off)
   f:close()
 end
 
+-- the settings written in its extension.txt: known (and changeable) even while it's off
+function ext.declare_settings(rec)
+  for _, d in ipairs(rec.settings or {}) do
+    settings.define(rec.name .. "." .. d.name, d.default, d.about, d.kind, rec.name, true)
+  end
+end
+
 -- ------------------------------------------------------------------ finding them
 function ext.find()
   ext.list, ext.by_name = {}, {}
@@ -138,6 +171,7 @@ function ext.find()
         end
         ext.list[#ext.list + 1] = rec
         ext.by_name[rec.name] = rec
+        ext.declare_settings(rec)
       end
     end
   end
@@ -159,6 +193,7 @@ function ext.find_new()
           ext.list[#ext.list + 1] = rec
           ext.by_name[rec.name] = rec
           found[#found + 1] = rec.name
+          ext.declare_settings(rec)
           journal.add("info", rec.name, "found a new extension in " .. dir)
         end
       end
@@ -182,7 +217,7 @@ end
 local function make_api(rec)
   local api = { name = rec.name, dir = rec.dir, record = rec }
   function api.file(rel) return rec.dir .. "/" .. rel end
-  function api.setting(key, default, about, choices) return settings.define(rec.name .. "." .. key, default, about, choices) end
+  function api.setting(key, default, about, kind) return settings.define(rec.name .. "." .. key, default, about, kind, rec.name) end
   function api.get(key) return settings.get(rec.name .. "." .. key) end
   function api.set(key, value) return settings.set(rec.name .. "." .. key, value) end
   function api.cleanup(fn) rec.cleanups[#rec.cleanups + 1] = fn end   -- runs when it's turned off or reloaded
@@ -394,6 +429,8 @@ function ext.reload(name)
   ext.clean(rec)
   local fresh = ext.read_about(rec.dir, rec.dir:match("[^/]+$"))
   for k, v in pairs(fresh) do rec[k] = v end
+  rec.settings = fresh.settings
+  ext.declare_settings(rec)
   rec.runtime_errors, rec.last_error = 0, nil
   journal.add("info", name, "reloading")
   stop_needing(name)

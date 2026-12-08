@@ -14,9 +14,6 @@
 -- Touch point "files.row" (row) → words: what a row says (an icons or git-status extension changes it).
 
 local ext = ...
-ext.setting("width", 260, "How wide the folder tree is, in pixels.")
-ext.setting("show_hidden", false, "Show files and folders whose names start with a dot.")
-ext.setting("shown", true, "Show the folder tree when Needle starts.")
 
 local files = { open = {}, watches = {}, rows = {}, pick = 1, top = 1 }
 needle.files = files
@@ -26,6 +23,33 @@ local start_file = FILES and FILES[1]
 local function folder_of(p) return p:match("^(.*)/[^/]*$") or "." end
 files.root = nc.real_path(start_file and folder_of(start_file) or (os.getenv("PWD") or nc.home)) or nc.home
 files.open[files.root] = true
+
+-- remembered between runs (data/files/state.txt): the folder, then the folders that were open in it.
+-- Started with no file from your home folder (a desktop launcher does that), the tree comes back as you left it.
+local state_file = nc.config_dir .. "/data/files/state.txt"
+local function load_state()
+  local f = io.open(state_file, "r")
+  if not f then return end
+  local root = f:read("l")
+  local open = {}
+  for l in f:lines() do if nc.info(l) then open[l] = true end end
+  f:close()
+  if root and nc.info(root) and not start_file and files.root == nc.real_path(nc.home) then
+    files.root, files.open = root, open
+    files.open[root] = true
+  elseif root == files.root then
+    for k in pairs(open) do files.open[k] = true end
+  end
+end
+local function save_state()
+  nc.make_folder(nc.config_dir .. "/data/files")
+  local f = io.open(state_file, "w")
+  if not f then return end
+  f:write(files.root, "\n")
+  for k in pairs(files.open) do if k ~= files.root then f:write(k, "\n") end end
+  f:close()
+end
+load_state()
 
 local function join(dir, name) return dir == "/" and ("/" .. name) or (dir .. "/" .. name) end
 local function name_of(path) return path:match("[^/]+$") or path end
@@ -40,6 +64,7 @@ local function unwatch(dir)
 end
 
 function files.rebuild()
+  save_state()
   local rows = {}
   local hidden = ext.get("show_hidden")
   local function walk(dir, depth)
@@ -244,12 +269,15 @@ tcmd("open-beside", "Opens the chosen file beside the page.", "ctrl+return", fun
   if r and not r.folder then open_file(r, true) end
 end)
 tcmd("back", "Back to the page.", "escape", function() needle.views.focus(needle.main) end)
-tcmd("hidden", "Shows or hides hidden files.", "h", function() ext.set("show_hidden", not ext.get("show_hidden")); files.rebuild() end)
+tcmd("hidden", "Shows or hides hidden files.", "h", function() ext.set("show_hidden", not ext.get("show_hidden")) end)
+needle.on("setting.changed", function(name) if name == "files.show_hidden" then files.rebuild() end end)   -- at once, from anywhere
 
 local function ask_name(label, start, done)
   needle.ask { label = label, text = start or "", done = function(name)
     if name == "" then return end
-    if name:find("/", 1, true) and not name:match("^[^/]") then return needle.say("Just a name, please") end
+    local bad = name:sub(1, 1) == "/"                    -- inside the chosen folder only: "a/b" yes, "../x" or "/x" no
+    for part in name:gmatch("[^/]+") do if part == ".." or part == "." then bad = true end end
+    if bad then return needle.say("Just a name inside this folder, please (no .. and no leading /)") end
     done(name)
   end }
 end

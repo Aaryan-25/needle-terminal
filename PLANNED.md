@@ -19,9 +19,10 @@ same way as any other, and follows docs/EXTENSIONS.md.
 | 9 | **Languages manager** | Languages manager | `font:fallback`, `font:shape` (HarfBuzz), `composing`, settings per language | later |
 | 10 | **Media and docs opener** | Media opener. Docs opener. | replace `open`, `nc.picture`, a converter program for PDF/DOCX | later |
 | 11 | **Live view** | The live system running on the right: HTML first, a smaller one for other languages, then Android | a program extension with a panel | later |
-| 12 | **Browser** | A browser openable by commands | a program extension: headless browser streamed into a panel | later |
+| 12 | **Browser** (two extensions) | A browser openable by commands. Never Chrome or Chromium. **litehtml** and **NetSurf**, one extension each; when both are there you choose which opens a page. Each is its own program drawing in a panel; it fetches through curl and every connection is shown. | program extensions with a panel, the bridge's `ask` call | `litehtml` built, waiting for your check; **NetSurf** later |
 | 13 | **Mask cages and rooms** | Invoke cages or rooms from the Mask, and have extensions from it | `run: mask run <cage> -- …`, commands that open rooms | later (needs Mask) |
 | 14 | **Tiny screens / Raspberry Pi** | (asked: can the port be an extension?) | `NEEDLE_SIZE`, `nc.window_size`, `nc.pixels` sent to the display | later |
+| 15 | **Settings and info** ✓ built (`settings`) | "There needs be a settings manager for extensions." Info tab and settings as one extension. | INFO and SETTINGS tabs (Ctrl+,); settings written in extension.txt with a kind; wrong values refused; changes at once (programs hear `setting <name> <value>`) | built, waiting for your check |
 
 ## Order for the "must" ones
 1. ~~**Panels (3)**~~ done: the folder tree (4), and later the live view, browser and docs opener, sit in them.

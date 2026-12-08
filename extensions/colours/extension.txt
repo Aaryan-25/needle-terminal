@@ -4,3 +4,4 @@ kind: lua
 run: init.lua
 version: 1
 author: Needle
+setting: theme = mono | one of mono, colour | mono (black and white, by brightness) or colour.

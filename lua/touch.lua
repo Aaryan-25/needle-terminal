@@ -92,8 +92,17 @@ local function run_hook(h, ...)
 end
 
 -- ------------------------------------------------------------------ hooking
+-- Some extensions may not take over Needle's own core (a limited Lua extension, a program without power: full):
+-- touch.may_hook[i](owner, point, how) → nil, or why not. The sandbox and the bridge add one each.
+touch.may_hook = {}
+touch.CORE = { ["doc.save"] = true, ["doc.open"] = true, key = true, command = true, text = true, quit = true,
+               draw = true, layout = true, open = true }   -- replacing these could make Needle useless or lie
 local function add(name, how, fn)
   assert(type(fn) == "function", "needle." .. how .. "(\"" .. tostring(name) .. "\", fn): fn must be a function")
+  for _, check in ipairs(touch.may_hook) do
+    local why = check(touch.owner, name, how)
+    if why then error(why, 3) end
+  end
   local p = point(name)
   local h = { fn = fn, owner = touch.owner, how = how, point = name, calls = 0, fails = 0 }
   table.insert(p[how], h)

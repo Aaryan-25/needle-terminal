@@ -8,7 +8,6 @@
 --   (kind, piece) → colour, to change one colour.
 
 local ext = ...
-ext.setting("theme", "mono", "mono (black and white, by brightness) or colour.", { "mono", "colour" })
 
 local function words(s) local t = {} for w in s:gmatch("%S+") do t[w] = true end return t end
 local LANGS = {

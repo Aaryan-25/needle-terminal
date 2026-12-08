@@ -140,7 +140,7 @@ function E.details(r)
   if #sets > 0 then
     add(d, "ITS SETTINGS", "head")
     for _, s in ipairs(sets) do add(d, s.name .. " = " .. tostring(needle.setting(s.name)) .. "   " .. s.about) end
-    add(d, "(change them in " .. nc.config_dir .. "/settings.txt)", "dim")
+    add(d, "(change them in settings, Ctrl+,  or in " .. nc.config_dir .. "/settings.txt)", "dim")
     add(d, "")
   end
   if r.kind == "program" then

@@ -1,0 +1,7 @@
+name: media
+about: Opens what isn't text: pictures (PNG, JPG, GIF, BMP …) are shown, zoomable, in a panel; PDFs page by page (with pdftoppm) or as text; Word/ODT documents as text (with pandoc); audio and video in your own player (xdg-open).
+kind: lua
+run: init.lua
+needs: panels
+version: 1
+author: Needle

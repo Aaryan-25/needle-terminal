@@ -1,0 +1,16 @@
+# A browser in a panel on the right, drawn by litehtml (a small HTML and CSS engine, no JavaScript).
+# It is a separate program: Needle starts it, it fetches pages with curl, draws them, and sends the picture.
+name: litehtml
+about: A small web browser in a panel on the right. It reads HTML and CSS (no JavaScript), fetches with curl, and writes every connection it makes in the journal. Ctrl+Alt+U opens an address; Ctrl+Alt+B shows this page if it's HTML. The first start builds it (a few minutes).
+kind: program
+run: sh run.sh
+version: 1
+author: Needle
+key: ctrl+alt+u
+setting: pictures = true | on/off | Fetch and show a page's pictures (each one is a connection).
+setting: timeout = 20 | whole number 1 to 300 | Seconds to wait for a site before giving up.
+setting: text_size = 16 | whole number 8 to 48 | The size of ordinary text on pages, in pixels.
+setting: width = 480 | whole number 200 to 3000 | How wide the litehtml panel is, in pixels.
+setting: home = | words | The page litehtml offers first, and opens with Alt+Home (empty: none).
+network: yes
+reads: home

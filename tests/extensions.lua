@@ -153,3 +153,20 @@ for _, e in ipairs(needle.journal.of("menu")) do if e.kind == "error" then menu_
 test.check(menu_errors == 0, "every item of every tab draws (" .. menu_errors .. " errors)")
 test.key("escape")
 test.check(needle.views.top() == nil, "Escape closes it")
+-- the menu: "/" finds in a tab's list
+needle.run("menu")
+test.key("/"); test.type("dashb"); test.key("return")
+local items = needle.menu and needle.views.top() and true
+test.draw()
+test.check(needle.views.top() and needle.views.top().find == "dashb", "/ in the menu finds in the list as you type")
+test.key("escape"); test.key("escape")
+-- one of yours changed by another editor: reloaded
+local od = nc.config_dir .. "/extensions/outside"
+nc.make_folder(od)
+local of = io.open(od .. "/extension.txt", "w"); of:write("name: outside\n"); of:close()
+of = io.open(od .. "/init.lua", "w"); of:write("needle.command('outside:a', 'a', function() end)\n"); of:close()
+needle.extensions.find_new(); needle.extensions.turn_on("outside")
+needle.emit("extension.loaded", needle.extensions.by_name.outside)
+test.wait(0.2)
+of = io.open(od .. "/init.lua", "w"); of:write("needle.command('outside:b', 'b', function() end)\n"); of:close()
+test.check(test.wait(3, function() return needle.commands.list["outside:b"] ~= nil end), "a change made outside Needle reloads it")
