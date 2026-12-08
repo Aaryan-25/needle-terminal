@@ -37,6 +37,9 @@ test: needle
 	@fail=0; for t in tests/*.lua; do NEEDLE_CONFIG=$$(mktemp -d) ./needle --test $$t || fail=1; done; \
 	if [ $$fail = 0 ]; then echo "all tests passed"; else echo "SOME TESTS FAILED"; exit 1; fi
 
+reference: needle
+	@NEEDLE_CONFIG=$$(mktemp -d) ./needle --test tools/reference.lua
+
 check: needle
 	./needle --check
 
@@ -48,4 +51,4 @@ install: needle
 clean:
 	rm -f needle vendor/lua/*.o
 
-.PHONY: all test check install clean
+.PHONY: all test check install clean reference

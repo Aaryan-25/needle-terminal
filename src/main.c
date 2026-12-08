@@ -145,6 +145,25 @@ int main(int argc, char **argv) {
             puts("needle [FILE …] | --safe | --check | --test FILE.lua      (see README.md)"); return 0;
         }
     }
+    /* needle --host FILE.lua: a Lua extension that asked for a wall runs here, in its own process, with no window:
+       just Lua and sdk/lua/host.lua, talking to Needle through the bridge (stdin / stdout) */
+    if (argc == 3 && !strcmp(argv[1], "--host")) {
+        const char *sdk = getenv("NEEDLE_SDK");               /* (the bridge says where; inside a wall, lua/ isn't there) */
+        char sdkdir[4200];
+        snprintf(sdkdir, sizeof sdkdir, "%s", sdk && *sdk ? sdk : "");
+        if (!*sdkdir) snprintf(sdkdir, sizeof sdkdir, "%s/sdk", find_data_dir());
+        lua_State *H = luaL_newstate();
+        luaL_openlibs(H);
+        char path[4400];
+        snprintf(path, sizeof path, "package.path = '%s/lua/?.lua;' .. package.path", sdkdir);
+        (void) luaL_dostring(H, path);
+        snprintf(path, sizeof path, "%s/lua/host.lua", sdkdir);
+        lua_pushcfunction(H, traceback);
+        if (luaL_loadfile(H, path)) { fprintf(stderr, "%s\n", lua_tostring(H, -1)); return 1; }
+        lua_pushstring(H, argv[2]);
+        if (lua_pcall(H, 1, 0, -3)) { fprintf(stderr, "%s\n", lua_tostring(H, -1)); return 1; }
+        return 0;
+    }
     bool headless = (!strcmp(mode, "check") || !strcmp(mode, "test")) && !getenv("NEEDLE_TEST_GPU");   /* NEEDLE_TEST_GPU=1: a real window */
     signal(SIGPIPE, SIG_IGN);                                   /* a program that ended can't take Needle with it */
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");              /* Needle handles Ctrl+C / kill itself (above) */

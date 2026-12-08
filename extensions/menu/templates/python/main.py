@@ -1,28 +1,27 @@
-# {{name}}: a Needle extension written in Python. Any language works the same way: read lines, print lines.
-# A line is words separated by TABs (Ctrl+E → BRIDGE has the full list). print() goes to Needle;
-# what Needle says arrives on stdin; anything on stderr goes to the JOURNAL. Save this file and it restarts.
-import re
-import sys
+# {{name}}: a Needle extension written in Python, with Needle's helper (sdk/python/needle.py: every piece is
+# listed at its top). Save this file and it restarts. print() to stderr goes to the JOURNAL.
+from needle import ext
 
-def send(*words):
-    esc = [str(w).replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n") for w in words]
-    print("\t".join(esc), flush=True)
 
-def read(line):
-    unescape = lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1))
-    return [re.sub(r"\\(.)", unescape, part) for part in line.rstrip("\n").split("\t")]
+# 1. a command, with a key: counts the words on the page
+@ext.command("count", "Counts the words on the page.", key="ctrl+alt+y")
+def count():
+    words = len(ext.text().split())
+    ext.say(f"{words} words ({ext.setting('greeting')})")
 
-send("command", "{{name}}:count", "Counts the words on the page")
-send("key", "ctrl+alt+y", "{{name}}:count")
 
-for line in sys.stdin:
-    words = read(line)
-    if words[0] == "hello":
-        print("{{name}} started", file=sys.stderr)
-    elif words[0] == "run" and words[1] == "{{name}}:count":
-        send("call", "1", "text")                       # ask Needle for the page's words
-    elif words[0] == "reply" and words[1] == "1" and words[2] == "ok":
-        text = words[3] if len(words) > 3 else ""
-        send("say", f"{len(text.split())} words")
-    elif words[0] == "bye":
-        break
+# 2. hear a touch point: after every save
+@ext.on("doc.save")
+def saved(doc, path=""):
+    ext.log("saved " + (path or doc))
+
+
+# 3. stop one: a save of a page with "TODO!" on it. Stopped, it answers in its place: false and the reason
+#    (what a failed save gives back)
+@ext.before("doc.save")
+def no_todo(doc, path=""):
+    if "TODO!" in ext.text(doc if doc != "(new page)" else None):
+        return ext.STOP, False, "there's a TODO! on the page"
+
+
+ext.run()      # last: hear Needle until it says bye

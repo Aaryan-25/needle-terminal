@@ -20,6 +20,8 @@ local commands = { list = {}, keys = {}, hidden = {} }    -- keys["ctrl+s"] = { 
 -- A command can be replaced by another extension; the one it replaced is kept underneath, and comes back
 -- when the replacer is turned off.
 function commands.add(name, about, fn, when)
+  require("explain").check("needle.command", "name, about, fn [, when]",
+    { { "string", "name" }, { "string|nil", "about" }, { "function", "fn" }, { "function|nil", "when" } }, name, about, fn, when)
   local old = commands.list[name]
   if old and old.owner ~= touch.owner then
     journal.add("info", touch.owner, "replaces the command \"" .. name .. "\" (it was " .. old.owner .. "'s)")
@@ -30,6 +32,7 @@ function commands.add(name, about, fn, when)
 end
 
 function commands.bind(keys, name)
+  require("explain").check("needle.key", "keys, command", { { "string", "keys" }, { "string", "command" } }, keys, name)
   local list = commands.keys[keys] or {}
   table.insert(list, 1, { command = name, owner = touch.owner, keys = keys })
   commands.keys[keys] = list

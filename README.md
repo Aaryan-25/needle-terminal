@@ -13,7 +13,9 @@ It comes with extensions, made the same way as yours and turned off the same way
   beside the page)
 - **editor-basics**: line numbers, the current line, matching brackets, auto-indent, closing pairs, Tab on a
   selection, moving and copying lines · **word-editing** · **command-palette** (Ctrl+Shift+P) · **position**
-- **bridge**: lets programs in any language be extensions (each inside a wall, with bubblewrap)
+- **bridge**: lets programs in any language be extensions (each inside a wall, with bubblewrap); in Python,
+  `from needle import ext` (sdk/python/needle.py) does the talking. A Lua extension with `wall: yes` runs walled
+  too, in its own process
 - **crt**: the old Needle's CRT screen (Ctrl+Alt+C) · **colours**, **format**, **languages**, **media**, **live**
   (Ctrl+Alt+L), **tiny-screen**
 - **lsp**: language servers: errors marked, F1 what's under the cursor, Ctrl+Space completion, F12 definition
@@ -103,7 +105,10 @@ lua/                 Needle itself, in Lua: everything an extension can change
 ├── line.lua         the bottom line: say, ask, the status
 ├── basics.lua       new, open, save, quit, run any command
 ├── extensions.lua   finding, ordering, loading, turning on/off, reloading; every record the menu shows
+├── explain.lua      "did you mean …?" for extensions' mistakes, and the right shape of a call
+├── reference.lua    every piece an extension can use (docs/REFERENCE.md is made from it: make reference)
 └── testing.lua      what `needle --test` gives a test
+sdk/                 helpers for extensions in their own process: python/needle.py, lua/needle_sdk.lua, lua/host.lua
 extensions/          what comes with Needle, each an ordinary extension:
 ├── menu/            the extension menu (init.lua, tabs.lua, make.lua, templates/)
 ├── bridge/          programs in any language as extensions (the line protocol, asks, program panels)
@@ -118,6 +123,7 @@ extensions/          what comes with Needle, each an ordinary extension:
 ├── command-palette/ Ctrl+Shift+P
 └── position/        line and column on the bottom line
 docs/EXTENSIONS.md   the guide
+docs/REFERENCE.md    every function, touch point, call and line (made from Needle itself)
 PLANNED.md           the extensions planned next (your ideas), in order
 tests/               `make test`: the notepad, the extension system, the bridge, the glass, shaping, every bug
                      the audit found (tests/programs/: the program extensions the tests use)

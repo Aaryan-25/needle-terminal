@@ -31,7 +31,7 @@ ext.places = {
 }
 local off_file = nc.config_dir .. "/extensions-off.txt"
 local FIELDS = { name = true, about = true, kind = true, run = true, needs = true, version = true, author = true,
-                 power = true, key = true, needle = true, setting = true, network = true, reads = true }
+                 power = true, key = true, needle = true, setting = true, network = true, reads = true, wall = true }
 -- "needle" is Needle's own name for what it owns: an extension with that name would take the core away with it
 local RESERVED = { needle = true }
 
@@ -60,7 +60,12 @@ function ext.read_about(dir, folder_name)
       elseif k:match("^x_") then
         a[k] = v                                         -- x_anything: the extension's own fields, kept for it
       elseif not FIELDS[k] then
-        a.problems[#a.problems + 1] = { where = "extension.txt:" .. n, text = "\"" .. k .. "\" isn't a field Needle knows (ignored; your own fields start with x_)" }
+        a.problems[#a.problems + 1] = { where = "extension.txt:" .. n, text = "\"" .. k .. "\" isn't a field Needle knows" .. (function()
+          local list = {}
+          for f in pairs(FIELDS) do list[#list + 1] = f end
+          table.sort(list)
+          return needle.explain and needle.explain.did_you_mean(k, list) or ""
+        end)() .. " (ignored; your own fields start with x_)" }
       elseif k == "setting" then
         -- setting: timeout = 20 | whole number 1 to 120 | Seconds to wait for a site.   (the kind may be left out)
         local name, rest = v:match("^([%w_%-]+)%s*=%s*(.*)$")
@@ -117,6 +122,15 @@ function ext.read_about(dir, folder_name)
     a.reads = nil
   end
   a.reads = a.reads or "own"
+  -- wall: yes on a Lua extension: it runs in its own walled process (needle --host, through the bridge),
+  -- with a `needle` shaped like the real one (sdk/lua/host.lua says what it has). Code you don't trust can be Lua too.
+  if a.wall == "yes" and (a.kind or "lua") == "lua" then
+    a.walled_lua = true
+    a.kind = "program"
+    a.run = "'" .. nc.data_dir .. "/needle' --host '" .. (a.run or "init.lua") .. "'"
+  elseif a.wall ~= nil and a.wall ~= "yes" and a.wall ~= "no" then
+    a.problems[#a.problems + 1] = { where = "extension.txt", text = "wall is yes or no" }
+  end
   if a.power ~= "normal" and a.power ~= "full" and a.power ~= "limited" then
     a.problems[#a.problems + 1] = { where = "extension.txt", text = "power must be limited, normal or full (using normal)" }
     a.power = "normal"

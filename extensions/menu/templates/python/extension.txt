@@ -1,10 +1,10 @@
 # A program extension: Needle starts `run` and talks to it through the bridge (lines of text).
 name: {{name}}
-about: A Python extension that counts the words on the page. (Write here what it does.)
+about: A Python extension that counts the words on the page, and won't save one with TODO! on it. (Write here what it does.)
 kind: program
 run: python3 -u main.py
 version: 1
-# A setting (shown in Ctrl+, even while this is off; the program hears "setting <name> <value>" when it changes):
-# setting: greeting = hello | words | What it says.
+# Its settings: shown in Ctrl+, even while it's off; ext.setting("greeting") reads one.
+setting: greeting = hello | words | What it says after the count.
 # network: yes      (it may use the network; inside its wall the default is no)
 # reads: home       (it may read your home folder, read-only; the default is only its own folders)

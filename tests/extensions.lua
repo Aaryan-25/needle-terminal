@@ -123,8 +123,11 @@ if os.execute("command -v python3 >/dev/null 2>&1") then
   test.wait(3, function() return needle.commands.list["py-ext:count"] ~= nil end)
   needle.show(needle.Doc.new()); needle.main.doc:insert("one two three")
   needle.run("py-ext:count")
-  test.wait(3, function() return needle.line.message == "3 words" end)
-  test.check(needle.line.message == "3 words", "python asks for the page's words and answers (" .. tostring(needle.line.message) .. ")")
+  test.wait(3, function() return needle.line.message == "3 words (hello)" end)
+  test.check(needle.line.message == "3 words (hello)", "python (with needle.py) reads the page and its setting, and answers (" .. tostring(needle.line.message) .. ")")
+  needle.main.doc:insert(" TODO!")
+  local ok, why = needle.main.doc:save(nc.config_dir .. "/todo.txt")
+  test.check(not ok and not nc.info(nc.config_dir .. "/todo.txt"), "its before doc.save stops a save with TODO! on the page")
 end
 
 local crash = make("crash", "kind: program\nrun: echo broken on purpose >&2; exit 3\n")

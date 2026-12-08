@@ -2,7 +2,8 @@
 
 Needle is a notepad whose only real feature is extensions. Everything it does goes through **touch points**, and
 an extension can hook any of them: run before, run after, or do it instead. This guide is also inside Needle:
-**Ctrl+E → MAKE ONE**. Each `##` part below is one item there.
+**Ctrl+E → MAKE ONE**. Each `##` part below is one item there. Every function, touch point, call and line is in
+**docs/REFERENCE.md** (made from Needle itself, so it's always right; also in Ctrl+E → MAKE ONE, as "reference: …").
 
 ## What an extension is
 
@@ -23,7 +24,9 @@ There are two kinds:
   a Lua extension is code you trust, like any program you run.
 - **program**: Needle starts any program and talks to it with lines of text, through the **bridge** (an
   extension that gives this kind; any extension can give a kind of its own with `needle.extensions.give_kind`). Write it in
-  Python, shell, C, Rust, anything. It can live in one of Mask's cages. Slower to talk to, and separate. It can do
+  Python, shell, C, Rust, anything; in Python, `from needle import ext` does the talking for you
+  (`sdk/python/needle.py`). It runs inside a wall (bubblewrap): it sees only its own folders unless its
+  extension.txt asks for more. Slower to talk to, and separate. It can do
   most of what a Lua extension can: hear any touch point (with what changed, field by field), stop or replace one
   (Needle asks it and waits a moment; a program too slow to answer isn't asked again for 10 s), make touch points
   of its own, add commands, keys and settings, work on any open document, mark words and margins on the page,
@@ -63,6 +66,52 @@ same name replaces it. They are:
    message, the file and the line. Enter on it puts you on that line. Fix it, save, and it's back.
 
 That's the whole loop: change, save, see. You never restart Needle.
+
+## Your first program extension in five minutes
+
+1. Ctrl+E, 5 (MAKE ONE), **a new program extension (Python)**, Enter, type `counter`, Enter.
+2. Needle makes `~/.config/needle/extensions/counter/` with `extension.txt` and `main.py`, and opens `main.py`:
+
+```
+from needle import ext
+
+@ext.command("count", "Counts the words on the page.", key="ctrl+alt+y")
+def count():
+    ext.say(f"{len(ext.text().split())} words")
+
+@ext.before("doc.save")                       # stop a save: answer False and the reason in its place
+def no_todo(doc, path=""):
+    if "TODO!" in ext.text():
+        return ext.STOP, False, "there's a TODO! on the page"
+
+ext.run()                                     # last: hear Needle until it says bye
+```
+
+3. Press **Ctrl+Alt+Y**: the bottom line counts the words. Type `TODO!` and save: the save is refused, with why.
+4. Change `main.py` and save it: the program restarts. A mistake in it shows in Ctrl+E with the traceback.
+
+Everything `needle.py` has is listed at its top: commands, keys, hooks (`@ext.on`, `@ext.before`,
+`@ext.replace`), your own touch points (`@ext.action`), settings (`ext.setting`, `@ext.setting_changed`), the page
+and any open document, `ext.ask`, panels you draw (`ext.panel`), marks and line colours, timers. A call Needle
+refuses raises `NeedleError` with the reason. Another language? Read and print lines (the bridge, below):
+`sdk/lua/needle_sdk.lua` is the same helper for Lua programs.
+
+## Testing your extension
+
+Needle runs test scripts with no window: `needle --test my_test.lua` (`NEEDLE_CONFIG=$(mktemp -d)` gives it a
+fresh settings folder). A test is Lua, with Needle running, your extensions loaded, and `test`:
+
+```lua
+local doc = needle.main.doc
+doc:insert("one two")
+test.key("ctrl+alt+y")                                   -- press keys (test.type("words") types letters)
+test.check(test.wait(3, function() return needle.line.message == "2 words" end), "it counts the words")
+test.check(test.journal_has("saved"), "the journal says so")
+test.draw(); test.save_picture("/tmp/shot.ppm")         -- draw, and keep a picture of the screen
+```
+
+`test.click(x, y)`, `test.wait(seconds [, until_fn])` and `test.extension(name)` are there too
+(`lua/testing.lua`). Needle's own tests are in `tests/`: `make test` runs them all.
 
 ## extension.txt
 
@@ -238,11 +287,11 @@ A Lua extension also gets its own table as `...`:
 
 ```lua
 local ext = ...
-ext.name, ext.dir, ext.file("pic.png")
+print(ext.name, ext.dir, ext.file("pic.png"))   -- its name, its folder, a file in it
 ext.setting("speed", 3, "How fast.", "whole number 1 to 10")   -- in code (better: a `setting:` line in extension.txt)
-ext.get("speed"), ext.set("speed", 4)
-ext.cleanup(function() … end)             -- when it's turned off or reloaded (hooks/commands/keys go by themselves)
-ext.say("…"), ext.log("…")
+local speed = ext.get("speed"); ext.set("speed", 4)   -- read and change one of its settings
+ext.cleanup(function() --[[ undo things ]] end)   -- when it's turned off or reloaded (hooks/commands/keys go by themselves)
+ext.say("…"); ext.log("…")                -- the bottom line; the journal
 ```
 
 Plain Lua works too: `io` (files), `os`, `string`, `table`, `require` (your own modules:
@@ -405,20 +454,23 @@ whole picture, each time); each op is one TAB-separated word: `clear <colour>`, 
 panel's size, clicks, the wheel, typed letters, and the keys it asked for with `panel-keys` while it has focus.
 That's enough for a file tree, a preview, or a browser streaming its picture.
 
-The calls (`call 1 text` → `reply 1 ok <the words>`): `text`, `path`, `selection`, `cursor`, `set_cursor`,
-`insert`, `replace_all`, `open`, `save`, `command` (run any command), `setting`, `set`, `commands`, and `lua`
-(needs `power: full`). Ctrl+E → 4 lists them, with any added by Lua extensions
+The calls (`call 1 text` → `reply 1 ok <the words>`; `call 1 text doc=/x/y.py` for another open document):
+`text`, `path`, `selection`, `cursor`, `set_cursor`, `select`, `remove`, `insert`, `replace_all`, `docs`, `open`,
+`save`, `measure`, `ask` (a question on the bottom line, with choices), `command` (its own commands and Needle's),
+`setting`, `set` (its own settings), `commands`, and `lua` (needs `power: full`). docs/REFERENCE.md says what
+each does; Ctrl+E → 4 lists them too, with any added by Lua extensions
 (`needle.bridge.add(name, about, function(rec, …) return answers end)`).
 
 A program that ends with exit code 0, or says `bye`, is *stopped*; any other code is *failed*, with its last
 error line as the reason. Its commands and hooks go with it. Lines waiting for a slow program are kept for it
 (up to 4 MB; past that it's stopped as stuck), and a program that floods is read 500 lines a tick, so neither
-can freeze Needle. In a cage: `run: mask run <cage> -- python3 main.py`.
+can freeze Needle.
 
-**power.** Without `power: full`, a program can't use the `lua` call, and while any of its calls runs it can't
-save or change files in Needle's folder or any extension's (so it can't rewrite itself into Lua). That's a fence
-against mistakes and simple tricks, not a wall: a program runs as you and can write files on its own. The only
-real wall is a cage.
+**power and the wall.** Without `power: full`, a program can't use the `lua` call, can't replace Needle's core
+points (it may still stop them, with a reason), and changes only its own settings. While any of its calls runs it
+can't save or change files in Needle's folder or any extension's. Inside its wall (with bubblewrap installed),
+what its calls reach is held to the wall too: it opens only files the wall lets it read, and runs only its own
+commands and Needle's.
 
 ## Power
 
@@ -431,11 +483,17 @@ Three levels, set by `power:` in extension.txt:
   editing extensions do: hooks, commands, keys, views, docks, timers, the glass, and reading the pages *you*
   open. A save it makes, or a save it redirects through a `replace`, outside its folder is refused.
 - **normal** (the default): everything Needle's own code can do.
-- **full** (programs): normal, plus running Lua inside Needle through the bridge.
+- **full** (programs): normal, plus running Lua inside Needle through the bridge, and replacing core points.
 
-`limited` is a fence, not a wall: objects it's handed (the page, a document, `needle.View`) are Needle's real ones,
-and a determined extension could still misbehave through them inside Needle. Code you don't trust at all belongs
-in a program extension inside a cage.
+A limited extension also can't replace Needle's core points (`doc.save`, `key`, `command` … it may stop them),
+take a key another extension's command has, reach Needle's own classes (`Doc`, `DocView`, `View`, `look` are
+read-only to it), or run other extensions' commands.
+
+`limited` is a fence, inside Needle's own process. For code you don't trust at all there's a **wall**:
+`wall: yes` in a Lua extension's extension.txt runs its init.lua in its own process (`needle --host`), inside
+the same bubblewrap wall as programs, with a `needle` shaped like the real one (`sdk/lua/host.lua` lists what it
+has: commands, keys, every kind of hook, settings, the page and documents, ask, panels, marks; not drawing with
+`nc` or hooks on every frame). Programs are always walled (when bubblewrap is installed).
 
 ## When something fails
 
@@ -451,9 +509,11 @@ Needle is built so that an extension's mistakes stay that extension's:
 - **code that runs too long** (an endless loop): after 2 seconds it's stopped with an error, like any other
 - **a program that crashes, floods or stops listening**: it *fails* (or is read a bit at a time); Needle goes on
 
-What Needle can't stop: a Lua extension has your power, so it *can* end Needle on purpose (`os.exit`), delete
-files, or replace Needle's own functions. Lua extensions are code you trust; run the ones you don't as programs
-in a cage. If Needle ever stops answering, Ctrl+C (or `kill`) twice ends it.
+What Needle can't stop: a Lua extension without a wall has your power, so it *can* end Needle on purpose
+(`os.exit`), delete files, or replace Needle's own functions. Give the ones you don't trust `wall: yes` (or write
+them as programs: those are walled anyway). If an extension swallows your keys, **Ctrl+Shift+Escape** turns
+every extension off for this run; no extension can take that key. If Needle ever stops answering, Ctrl+C (or
+`kill`) twice ends it.
 
 To find it: **Ctrl+E**. EXTENSIONS shows what failed and why; **J** shows only that extension in the journal;
 **Enter** on a failure opens the file at the line. `needle --check` prints the same from a terminal.
@@ -480,40 +540,27 @@ These keep any number of extensions understandable:
 ## Sharing an extension
 
 An extension is a folder: zip it, or put it in a Git repository. To add someone's:
-`git clone URL ~/.config/needle/extensions/NAME`, then Ctrl+E. Read it first: a Lua extension can do
-anything you can do. If you don't trust it, make it a program extension and run it in a cage.
+`git clone URL ~/.config/needle/extensions/NAME`, then Ctrl+E (or I in the manager, Ctrl+Shift+X). Read it
+first: a Lua extension can do anything you can do. If you don't trust it, add `wall: yes` to its extension.txt.
 
-## Ideas, and the touch points they'd use
+## How Needle's own extensions do it (recipes)
 
-How the extensions planned for Needle fit in (none of these is built yet):
+Each idea Needle was planned with is now an extension, made the same way yours would be. To do the same, read it:
 
-- **extension manager with settings inside**: `needle.extensions` (turn_on, turn_off, reload, list) and
-  `needle.settings.list` (every setting with its about), in an overlay; `needle.watch` on the extension folders to
-  see new ones arrive
-- **start screen / dashboard** (like Neovim's): an overlay opened on `start` when no file was given, with
-  commands for new / open / recent / extensions
-- **CRT screen**: a glass layer (`needle.glass`, `nc.glass_value`, `u_previous` for burn-in, `needle.animate`), with its
-  look settings as `ext.setting`s; mouse positions under a curved glass can be corrected by replacing `mouse`
-- **code editor things** (line numbers, current line, brackets, indent): `page.margin` + `page.draw_margin`,
-  `page.draw_line`, before `doc.insert`
-- **shortcut-keys manager**: `needle.commands.keys` to list them, `needle.unkey` + `needle.key` to change them
-  (back to normal when it's off), saved in its own file
-- **colouring and structuring code**: replace `page.draw_line` (colours), on `doc.changed` (re-read the code),
-  before `doc.save` (tidy it with a formatter program)
-- **folders like VS Code**: built, as the `files` extension
-- **media and document opener**: replace `open` for pictures (`nc.picture`) and documents (a program that turns
-  PDF/DOCX into text or pictures)
-- **panels on the right** (sizes, minimising): built, as the `panels` extension (`needle.panels.add`)
-- **a browser opened by a command**: in its own window, a program extension; inside Needle, a program extension
-  that runs a headless browser (Chromium's DevTools screencast) and streams its picture into a panel
-  (`picture` or `pixels`), sending back the panel's clicks, keys and letters
-- **Mask's cages and rooms**: program extensions whose `run:` starts the cage; a Lua extension can offer
-  commands that open rooms through `nc.run`
-- **live view on the right** (HTML and other languages): a program extension with a panel, rendering the page's
-  file on `doc.save` (or `doc.changed`) and drawing the result with `picture`
-- **languages manager**: `font:fallback` gives other scripts their letters; `font:shape` + `font:glyphs` (with
-  HarfBuzz) join them properly (Hindi conjuncts, Arabic), drawn by replacing `page.draw_line`, with each glyph's
-  `at` telling the cursor where it is; `composing` shows input-method typing. A line mixing left-to-right and
-  right-to-left words must be cut into runs first (the extension's job; a bidi library would help)
-- **tiny screens, a Raspberry Pi**: `NEEDLE_SIZE`, `nc.window_size`, a smaller `look.font_size`, a compact
-  `layout`; for a display that isn't a screen to Linux (an I2C OLED), `nc.pixels` sent on by a program
+- **a settings screen**: `extensions/settings` (`needle.settings.list`, `settings.of`, `needle.set`, an overlay)
+- **a start screen**: `extensions/dashboard` (an overlay opened on `start`; `needle.dashboard.add` for entries)
+- **a screen effect**: `extensions/crt` (two layers of the glass: `needle.glass(shader, order, part)`,
+  `u_previous` for burn-in, `nc.glass_value`; clicks bent to match by replacing `mouse`)
+- **line numbers, brackets, indenting, find and replace**: `extensions/editor-basics` (`page.margin`,
+  `page.draw_margin`, `page.draw_line`, before `doc.insert`, `doc:together` for one undo)
+- **changing keys**: `extensions/keys` (`needle.commands.keys`, `needle.unkey` + `needle.key`)
+- **colouring code**: `extensions/colours` (replace `page.draw_line`); from a program: `line-look`
+- **a folder tree**: `extensions/files` · **panels with tabs**: `extensions/panels` (`needle.panels.add`)
+- **pictures and documents**: `extensions/media` (replace `open`; `nc.picture`; a program for PDF and DOCX)
+- **a browser in a panel**: `extensions/litehtml` (C++) and `extensions/netsurf` (Python): programs drawing
+  a panel with `picture`, getting its clicks and keys
+- **errors from a language server**: `extensions/lsp` (Python): `mark`, `margin`, `ask` with choices, `doc=`
+- **a live view of your code's output**: `extensions/live` (a panel; on `doc.save`, or after a pause in typing)
+- **other scripts (Hindi, Arabic …)**: `extensions/languages` (`font:fallback`, `font:shape`, `font:glyphs`)
+- **tiny screens**: `extensions/tiny-screen` (a compact `layout`; `nc.pixels` sent to a program for an OLED)
+- **background work**: `needle.task` (see the reference)

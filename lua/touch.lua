@@ -98,7 +98,8 @@ touch.may_hook = {}
 touch.CORE = { ["doc.save"] = true, ["doc.open"] = true, key = true, command = true, text = true, quit = true,
                draw = true, layout = true, open = true }   -- replacing these could make Needle useless or lie
 local function add(name, how, fn)
-  assert(type(fn) == "function", "needle." .. how .. "(\"" .. tostring(name) .. "\", fn): fn must be a function")
+  if type(name) ~= "string" then error("needle." .. how .. "(point, fn): the point is a touch point's name, like \"doc.save\"", 3) end
+  if type(fn) ~= "function" then error("needle." .. how .. "(\"" .. name .. "\", fn): the second should be a function, not " .. type(fn), 3) end
   for _, check in ipairs(touch.may_hook) do
     local why = check(touch.owner, name, how)
     if why then error(why, 3) end

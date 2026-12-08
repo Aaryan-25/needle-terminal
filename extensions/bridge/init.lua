@@ -248,6 +248,7 @@ end, true)
 
 -- ------------------------------------------------------------------ one line from a program
 local handlers = {}
+bridge.handlers = handlers                            -- (lua/reference.lua says what each line is)
 function handlers.say(rec, words) needle.say(words or "") end
 function handlers.log(rec, words) journal.add("bridge", rec.name, words or "") end
 function handlers.on(rec, point)
@@ -264,7 +265,12 @@ function handlers.key(rec, keys, name) needle.key(keys, name) end
 function handlers.setting(rec, name, default, about, kind) rec.api.setting(name, settings.parse(default or ""), about, kind) end
 function handlers.call(rec, id, what, ...)
   local c = bridge.calls[what]
-  if not c then return bridge.send(rec, "reply", id, "error", "no call named \"" .. tostring(what) .. "\"") end
+  if not c then
+    local names = {}
+    for k in pairs(bridge.calls) do names[#names + 1] = k end
+    table.sort(names)
+    return bridge.send(rec, "reply", id, "error", "no call named \"" .. tostring(what) .. "\"" .. needle.explain.did_you_mean(what, names))
+  end
   if c.full and rec.power ~= "full" then
     return bridge.send(rec, "reply", id, "error", "\"" .. what .. "\" needs `power: full` in extension.txt")
   end
@@ -341,11 +347,24 @@ local function plain_args(...)
   return table.unpack(args, 1, args.n)
 end
 
+-- a program's answers are words; "true", "false" and "nil" become Lua's (so "stop false why" makes a save fail)
+local function answers(a, from)
+  local n = a.n or #a
+  local out = { n = n - from + 1 }
+  for i = from, n do
+    local w = a[i]
+    local v = w
+    if w == "true" then v = true elseif w == "false" then v = false elseif w == "nil" then v = nil end
+    out[i - from + 1] = v
+  end
+  return table.unpack(out, 1, out.n)
+end
+
 -- before <point>: Needle asks "ask <id> before <point> <args…>"; answer "go" or "stop [answers…]"
 function handlers.before(rec, point)
   touch.before(point, function(...)
     local a = ask(rec, "before", point, plain_args(...))
-    if a and a[1] == "stop" then return needle.STOP, table.unpack(a, 2, a.n) end
+    if a and a[1] == "stop" then return needle.STOP, answers(a, 2) end
   end)
 end
 -- replace <point>: Needle asks "ask <id> replace <point> <args…>"; answer "original" (do it the usual way) or
@@ -353,7 +372,7 @@ end
 function handlers.replace(rec, point)
   touch.replace(point, function(original, ...)
     local a = ask(rec, "replace", point, plain_args(...))
-    if a and a[1] == "done" then return table.unpack(a, 2, a.n) end
+    if a and a[1] == "done" then return answers(a, 2) end
     return original(...)
   end)
 end
@@ -361,7 +380,7 @@ end
 function handlers.action(rec, name, about)
   touch.action(name, about or ("from " .. rec.name), function(...)
     local a = ask(rec, "do", name, plain_args(...))
-    if a and a[1] == "done" then return table.unpack(a, 2, a.n) end
+    if a and a[1] == "done" then return answers(a, 2) end
   end, { args = "(words)", answer = "(words)" })
 end
 function handlers.signal(rec, name, about) touch.signal(name, about or ("from " .. rec.name), { args = "(words)" }) end
@@ -592,7 +611,11 @@ function handle(rec, line)
   local words = bridge.decode(line)
   local h = handlers[words[1]]
   if not h then
-    journal.add("error", rec.name, "sent a line Needle doesn't understand: " .. line:sub(1, 120))
+    local kinds = {}
+    for k in pairs(handlers) do kinds[#kinds + 1] = k end
+    table.sort(kinds)
+    journal.add("error", rec.name, "sent a line Needle doesn't understand: " .. line:sub(1, 120) ..
+      needle.explain.did_you_mean(words[1], kinds))
     return
   end
   touch.guard(rec.name, h, rec, table.unpack(words, 2))
@@ -623,6 +646,8 @@ function bridge.wall_for(rec)
   end
   add("--tmpfs", "/tmp")                                 -- (after the binds: an empty /tmp even with reads: everything)
   add("--bind", rec.dir, rec.dir, "--bind", data, data)
+  if nc.info(nc.data_dir .. "/sdk") then add("--ro-bind", nc.data_dir .. "/sdk", nc.data_dir .. "/sdk") end   -- the helpers
+  if rec.walled_lua then add("--ro-bind", nc.data_dir .. "/needle", nc.data_dir .. "/needle") end   -- needle --host
   if rec.network == "yes" then add("--share-net") end
   add("--setenv", "HOME", data, "--chdir", rec.dir, "--")
   local what = "a wall: sees " .. (rec.reads == "everything" and "every file (read-only)" or rec.reads == "home" and "your home (read-only)" or "only its own folders") ..
@@ -641,7 +666,10 @@ function bridge.start(rec)
   journal.add("bridge", rec.name, "starting: " .. what)
   local p, why = nc.run(argv, { folder = rec.dir,
     env = { "NEEDLE=1", "NEEDLE_EXTENSION=" .. rec.name, "NEEDLE_PROTOCOL=" .. bridge.PROTOCOL,
-            "NEEDLE_DATA=" .. nc.config_dir .. "/data/" .. rec.name } })   -- a folder of its own, for what it keeps
+            "NEEDLE_DATA=" .. nc.config_dir .. "/data/" .. rec.name,      -- a folder of its own, for what it keeps
+            "NEEDLE_SDK=" .. nc.data_dir .. "/sdk",                         -- the helper libraries (sdk/python/needle.py …)
+            "PYTHONPATH=" .. nc.data_dir .. "/sdk/python" .. (os.getenv("PYTHONPATH") and (":" .. os.getenv("PYTHONPATH")) or ""),
+            "LUA_PATH=" .. nc.data_dir .. "/sdk/lua/?.lua;;" } })
   if not p then return false, "couldn't start `" .. rec.run .. "`: " .. tostring(why) end
   rec.program, rec.inbox, rec.err_inbox, rec.outbox, rec.sent, rec.heard = p, "", "", "", 0, 0
   rec.held, rec.panels, rec.waiting = {}, {}, nil

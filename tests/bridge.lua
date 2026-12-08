@@ -20,7 +20,7 @@ test.type("aqb")
 test.check(needle.main.doc.lines[1] == "ab", "a program's before-hook stopped the letter q (" .. needle.main.doc.lines[1] .. ")")
 -- replace: saving is done by the program (and it asked for the text while answering)
 local ok = needle.main.doc:save(nc.config_dir .. "/never.txt")
-test.check(ok == "true" and not nc.info(nc.config_dir .. "/never.txt"), "a program's replace did the save instead")
+test.check(ok == true and not nc.info(nc.config_dir .. "/never.txt"), "a program's replace did the save instead")
 test.wait(2, function() return test.journal_has("text was: ab") end)
 test.check(test.journal_has("text was: ab"), "while answering, it could call Needle")
 -- its panel

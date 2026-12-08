@@ -384,16 +384,22 @@ local guide_cache
 local function guide()
   if guide_cache then return guide_cache end
   guide_cache = {}
-  local f = io.open(nc.data_dir .. "/docs/EXTENSIONS.md", "r")
-  if not f then return guide_cache end
-  local section, n = nil, 0
-  for line in f:lines() do
-    n = n + 1
-    local head = line:match("^## (.+)")
-    if head then section = { kind = "guide", title = head, lines = {}, at = n }; guide_cache[#guide_cache + 1] = section
-    elseif section then section.lines[#section.lines + 1] = line end
+  -- the guide (with examples), then the reference (every piece, made from Needle itself)
+  for _, doc in ipairs { { "EXTENSIONS.md", "" }, { "REFERENCE.md", "reference: " } } do
+    local f = io.open(nc.data_dir .. "/docs/" .. doc[1], "r")
+    if f then
+      local section, n = nil, 0
+      for line in f:lines() do
+        n = n + 1
+        local head = line:match("^## (.+)")
+        if head then
+          section = { kind = "guide", title = doc[2] .. head, lines = {}, at = n, file = doc[1] }
+          guide_cache[#guide_cache + 1] = section
+        elseif section then section.lines[#section.lines + 1] = line end
+      end
+      f:close()
+    end
   end
-  f:close()
   return guide_cache
 end
 
@@ -426,13 +432,17 @@ function M.details(it)
     if l:match("^```") then code = not code
     elseif code then add(d, l, "code")
     elseif l:match("^### ") then add(d, ""); add(d, l:sub(5), "head")
+    elseif l:match("^|%-%-%-") then                     -- (a table's rule line)
+    elseif l:match("^| ") then
+      local a, b = l:match("^| `?(.-)`? | (.*) |$")
+      if a then add(d, a, "code"); add(d, "    " .. b:gsub("`", ""):gsub("\\|", "|"), "dim") else add(d, l) end
     else add(d, (l:gsub("%*%*", ""):gsub("`", ""))) end
   end
   return d
 end
 function M.enter(it, menu)
   if it.kind == "new" then return tabs.make.ask(it.template, menu) end
-  open_at(nc.data_dir .. "/docs/EXTENSIONS.md:" .. it.at, menu)
+  open_at(nc.data_dir .. "/docs/" .. (it.file or "EXTENSIONS.md") .. ":" .. it.at, menu)
 end
 tabs[5] = M
 

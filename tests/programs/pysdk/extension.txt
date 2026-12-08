@@ -1,0 +1,5 @@
+# used by tests/sdk_python.lua: every piece of sdk/python/needle.py
+name: pysdk
+kind: program
+run: python3 -u main.py
+setting: size = 3 | whole number 1 to 9 | A number.

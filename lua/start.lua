@@ -60,6 +60,7 @@ needle.focus = needle.main
 needle.line = (require "line"):new()
 require "basics"
 needle.sandbox = require "sandbox"
+needle.explain = require "explain"                    -- "did you mean …?" for extensions' mistakes
 needle.extensions = require "extensions"
 
 touch.signal("start", "Needle has started: every extension is loaded and the files are open.")
@@ -122,6 +123,7 @@ end
 needle.show(needle.Doc.new())
 needle.extensions.load_all()
 for _, path in ipairs(FILES) do touch.guard("needle", needle.open, path) end   -- a folder or unreadable file: said, not fatal
+needle.started = true
 touch.emit("start")
 
 if MODE == "check" then
