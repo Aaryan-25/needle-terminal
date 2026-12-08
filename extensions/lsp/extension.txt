@@ -1,0 +1,19 @@
+# Language servers: the program in lsp.py talks to them (JSON-RPC) and to Needle (the bridge).
+name: lsp
+about: Language servers (pyright, clangd, lua-language-server, gopls, rust-analyzer, typescript-language-server …, whichever are installed): errors and warnings underlined with a mark in the margin, F1 what's under the cursor, Ctrl+Space completion, F12 go to where it's defined. Which server for which file ending is a setting.
+kind: program
+run: python3 -u lsp.py
+version: 1
+author: Needle
+reads: home
+key: ctrl+space
+setting: py = pyright-langserver --stdio | words | The server for .py files ("" = none).
+setting: c = clangd | words | The server for .c and .h files.
+setting: cpp = clangd | words | The server for .cpp files.
+setting: lua = lua-language-server | words | The server for .lua files.
+setting: go = gopls | words | The server for .go files.
+setting: rs = rust-analyzer | words | The server for .rs files.
+setting: js = typescript-language-server --stdio | words | The server for .js files.
+setting: ts = typescript-language-server --stdio | words | The server for .ts files.
+setting: sh = bash-language-server start | words | The server for .sh files.
+setting: wait = 0.4 | number 0.1 to 5 | Seconds after you stop typing before the server is told what changed.

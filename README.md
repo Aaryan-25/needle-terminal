@@ -13,7 +13,11 @@ It comes with extensions, made the same way as yours and turned off the same way
   beside the page)
 - **editor-basics**: line numbers, the current line, matching brackets, auto-indent, closing pairs, Tab on a
   selection, moving and copying lines · **word-editing** · **command-palette** (Ctrl+Shift+P) · **position**
-- **bridge**: lets programs in any language be extensions
+- **bridge**: lets programs in any language be extensions (each inside a wall, with bubblewrap)
+- **crt**: the old Needle's CRT screen (Ctrl+Alt+C) · **colours**, **format**, **languages**, **media**, **live**
+  (Ctrl+Alt+L), **tiny-screen**
+- **lsp**: language servers: errors marked, F1 what's under the cursor, Ctrl+Space completion, F12 definition
+- **litehtml** and **netsurf**: two browsers in a panel; **browse** (Ctrl+Alt+U) asks which, when both are on
 
 `needle --safe` starts with none of them: the bare notepad.
 

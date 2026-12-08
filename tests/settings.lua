@@ -9,11 +9,11 @@ test.check(not ok and why:find("4 to 300"), "a number outside its range is refus
 test.check(needle.setting("look.font_size") == 17, "and nothing changed")
 ok, why = needle.set("look.text", "green")
 test.check(not ok and why:find("colour"), "a colour must look like #33ff66")
-ok = needle.set("crt.phosphor", "#33ff66")
-test.check(ok and needle.setting("crt.phosphor") == "#33ff66", "\"one of …, a colour\" takes a colour too")
-test.check(not needle.set("crt.phosphor", "purple"), "but not a word that isn't one of them")
-needle.set("crt.phosphor", nil)
-test.check(needle.setting("crt.phosphor") == "white", "nil puts it back to its default")
+ok = needle.set("dashboard.colour", "#33ff66")
+test.check(ok and needle.setting("dashboard.colour") == "#33ff66", "\"one of …, a colour\" takes a colour too")
+test.check(not needle.set("dashboard.colour", "purple"), "but not a word that isn't one of them")
+needle.set("dashboard.colour", nil)
+test.check(needle.setting("dashboard.colour") == "amber", "nil puts it back to its default")
 test.check(needle.set("editor-basics.line_numbers", "off") and needle.setting("editor-basics.line_numbers") == false, "on/off takes off")
 needle.set("editor-basics.line_numbers", nil)
 
@@ -25,7 +25,7 @@ S.saved["files.width"] = nil
 
 -- settings written in extension.txt are known even while the extension is off
 E.turn_off("crt")
-test.check(S.list["crt.curvature"] and S.list["crt.curvature"].kind.text == "number 0 to 0.5", "extension.txt settings stay, with their kind, while it's off")
+test.check(S.list["crt.curvature"] and S.list["crt.curvature"].kind.text == "number 0 to 1", "extension.txt settings stay, with their kind, while it's off")
 test.check(needle.set("crt.glow", 0.5) and needle.setting("crt.glow") == 0.5, "and can be changed before it's on")
 needle.set("crt.glow", nil)
 E.turn_on("crt")

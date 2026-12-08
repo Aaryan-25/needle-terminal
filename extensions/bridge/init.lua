@@ -27,6 +27,8 @@
 --   overlay <name> / overlay-close <name>      the same, over the whole window (draw on it the same way)
 --   mark <doc> <line> <col> <col> <underline|box|back> <colour>   marks on a document's words, drawn every frame
 --   margin <doc> <line> <colour> <words>  ·  marks-clear <doc>     (doc: its path; "" the page shown)
+--   line-look <doc> <line> <col> <col> <colour> …   colours for parts of a line, kept until that line changes
+--   cursor-look <bar|block|underline|usual> [colour]
 -- Any call can work on another open document: call <id> <what> doc=<path> … ("docs" lists them).
 -- Tables arrive as one word of their plain fields: "c=3 kind=insert l=2 text=hi" (in text, \s is a space).
 --   bye                               I'm done (Needle stops it)
@@ -507,6 +509,63 @@ touch.after("page.draw_line", function(_, view, doc, l, x, y)
 end)
 touch.after("page.draw_margin", function(_, view, doc, l, x, y, w)
   each_mark(doc, l, function(m) if m.margin then needle.look.font:text(m.margin, x + 2, y, m.colour) end end)
+end)
+
+-- How a line looks, sent once and kept: Needle draws it every frame without asking, until that line's words
+-- change (then it's drawn the usual way again, until the program sends a new look).
+--   line-look <doc> <line> <from col> <to col> <colour> [<from> <to> <colour> …]   colours for parts of the line
+--   cursor-look <bar|block|underline|usual> [colour]                                 how the cursor looks
+local function looks_of(rec, d)
+  local key = plain(d == "" and needle.main.doc or doc_named(d) or { lines = true, path = d })
+  rec.looks = rec.looks or {}
+  rec.looks[key] = rec.looks[key] or {}
+  return rec.looks[key], d == "" and needle.main.doc or doc_named(d)
+end
+handlers["line-look"] = function(rec, d, l, ...)
+  local looks, document = looks_of(rec, d)
+  l = tonumber(l) or 1
+  local parts, a = {}, { ... }
+  for i = 1, #a - 2, 3 do parts[#parts + 1] = { tonumber(a[i]) or 1, tonumber(a[i + 1]) or 1, a[i + 2] } end
+  looks[l] = { text = document and document.lines[l], parts = parts }
+  nc.redraw()
+end
+handlers["cursor-look"] = function(rec, shape, colour)
+  rec.cursor = shape ~= "usual" and { shape = shape, colour = colour } or nil
+  nc.redraw()
+end
+touch.replace("page.draw_line", function(original, view, doc, l, x, y)
+  local key = plain(doc)
+  for rec in pairs(bridge.running) do
+    local look = rec.looks and rec.looks[key] and rec.looks[key][l]
+    if look and look.text == doc.lines[l] then          -- (the line changed since: drawn the usual way)
+      original(view, doc, l, x, y)                       -- the words, then the coloured parts over them
+      local font, line = needle.look.font, doc.lines[l]
+      for _, p in ipairs(look.parts) do
+        local c1, c2 = math.max(1, p[1]), math.min(#line + 1, p[2])
+        if c2 > c1 then
+          local x1, x2 = view:x_of(l, c1), view:x_of(l, c2)
+          nc.rect(x + x1, y, x2 - x1, view:line_h(), needle.look.background)
+          font:text(needle.DocView.expand(line:sub(c1, c2 - 1)), x + x1, y, p[3])
+        end
+      end
+      return
+    end
+  end
+  return original(view, doc, l, x, y)
+end)
+touch.replace("page.draw_cursor", function(original, view, doc, x, y, h)
+  for rec in pairs(bridge.running) do
+    local c = rec.cursor
+    if c then
+      local colour = c.colour or needle.look.cursor
+      local w = needle.look.font:width("M")
+      if c.shape == "block" then nc.rect(x, y, w, h, colour .. ((#colour == 7) and "99" or ""))
+      elseif c.shape == "underline" then nc.rect(x, y + h - 2, w, 2, colour)
+      else nc.rect(x, y, 2, h, colour) end
+      return
+    end
+  end
+  return original(view, doc, x, y, h)
 end)
 
 handlers["panel-keys"] = function(rec, name, ...)

@@ -1,0 +1,7 @@
+name: browse
+about: Ctrl+Alt+U opens a web page in a browser panel. With one browser extension on (litehtml or netsurf) it's that one; with both, it asks which.
+kind: lua
+run: init.lua
+version: 1
+author: Needle
+key: ctrl+alt+u

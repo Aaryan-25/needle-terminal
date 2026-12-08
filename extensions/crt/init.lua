@@ -1,83 +1,135 @@
--- crt: an old CRT screen, as one layer of the glass (needle.glass). Like cool-retro-term, every part is a setting
--- (Ctrl+, to change them; they apply at once):
---   curvature   how much the glass bulges          scanlines   the dark lines between rows
---   glow        light bleeding around letters       burn_in     letters fading slowly after they move
---   flicker     the brightness trembling            static      noise over the screen
---   fringes     red and blue edges (pixels)         brightness  overall
---   vignette    darker corners                      phosphor    white, green, amber, or a colour "#rrggbb"
+-- crt: the old Needle's CRT screen, ported. The same two passes as its renwindow.c, now as two layers of the glass:
+--   1. burn     the new frame, plus what's left of the last one fading (burn-in)
+--   2. screen   curved glass, jitter, horizontal sync, colour bleed, bloom, phosphor colour, brightness and contrast,
+--               scanlines or a pixel grid, static, flicker, ambient light, and the frame around the glass
+-- Every part is a setting (Ctrl+, → crt; they apply at once). The presets are the old Needle's own files, in
+-- presets/ (shadow, amber, green, dos, mainframe, futuristic, vintage, clean): add your own the same way.
 -- Ctrl+Alt+C turns it on and off. With no GPU (nc.gpu() false) there's no glass: it says so and does nothing.
 -- Clicks are bent the same way as the picture, so you click what you see.
 
 local ext = ...
 
-local SHADER = [[
-uniform float crt_curve; uniform float crt_scan; uniform float crt_glow; uniform float crt_burn;
-uniform float crt_flicker; uniform float crt_static; uniform float crt_fringe; uniform float crt_bright;
-uniform float crt_vignette; uniform vec3 crt_tint;
-
-float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-vec2 bend(vec2 uv) { vec2 p = uv * 2.0 - 1.0; p *= 1.0 + crt_curve * dot(p, p); return p * 0.5 + 0.5; }
-
+-- pass 1: phosphor (burn-in): what's there now, or what was there fading, whichever is brighter
+local BURN = [[
+uniform float crt_burn;
 void main() {
-  vec2 uv = bend(v_uv);
-  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) { color = vec4(0.0, 0.0, 0.0, 1.0); return; }
-  vec2 px = 1.0 / u_size;
-  float r = texture(u_screen, uv + vec2(crt_fringe * px.x, 0.0)).r;
-  float g = texture(u_screen, uv).g;
-  float b = texture(u_screen, uv - vec2(crt_fringe * px.x, 0.0)).b;
-  vec3 c = vec3(r, g, b);
-  vec3 blur = (texture(u_screen, uv + vec2(px.x * 2.0, 0.0)).rgb + texture(u_screen, uv - vec2(px.x * 2.0, 0.0)).rgb
-             + texture(u_screen, uv + vec2(0.0, px.y * 2.0)).rgb + texture(u_screen, uv - vec2(0.0, px.y * 2.0)).rgb) * 0.25;
-  c += blur * crt_glow;
-  float light = dot(c, vec3(0.299, 0.587, 0.114));
-  c = mix(c, light * crt_tint, crt_tint == vec3(1.0) ? 0.0 : 1.0);
-  c *= 1.0 - crt_scan * (0.5 + 0.5 * sin(uv.y * u_size.y * 3.14159));
-  c += (hash(uv * u_size + u_time) - 0.5) * crt_static;
-  c *= 1.0 - crt_flicker * hash(vec2(u_time, 1.0));
-  vec2 q = uv * 2.0 - 1.0;
-  c *= 1.0 - crt_vignette * dot(q, q) * 0.5;
-  c *= crt_bright;
-  vec3 old = texture(u_previous, v_uv).rgb;
-  color = vec4(max(c, old * crt_burn), 1.0);
+  vec3 now = texture(u_screen, v_uv).rgb;
+  vec3 old = texture(u_previous, v_uv).rgb * crt_burn;
+  color = vec4(max(now, old), 1.0);
 }
 ]]
 
-local TINTS = { white = { 1, 1, 1 }, green = { 0.35, 1.0, 0.45 }, amber = { 1.0, 0.72, 0.25 } }
-local function tint()
-  local p = tostring(ext.get("phosphor"))
-  if TINTS[p] then return TINTS[p] end
-  local r, g, b = p:match("^#(%x%x)(%x%x)(%x%x)$")
-  if r then return { tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255 } end
-  return TINTS.white
+-- pass 2: the glass (the old FS_SCREEN; v_uv is the same top-left-first place the old uv0 was)
+local SCREEN = [[
+uniform float crt_curvature; uniform float crt_bloom; uniform float crt_static; uniform float crt_chroma;
+uniform float crt_jitter; uniform float crt_sync; uniform float crt_flicker; uniform float crt_scan;
+uniform float crt_raster; uniform float crt_ambient; uniform float crt_frame; uniform float crt_brightness;
+uniform float crt_contrast; uniform float crt_saturation;
+uniform vec3 crt_phosphor; uniform vec3 crt_ground; uniform vec3 crt_framec;
+float rnd(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+vec2 bend(vec2 uv) {
+  vec2 c = uv - 0.5; float d = dot(c, c) * crt_curvature;
+  c = c * (1.0 + (1.0 + d) * d);
+  float e = 0.25 * crt_curvature;
+  c /= 1.0 + e + e * e;
+  float m = (crt_curvature > 0.0 || crt_frame > 0.0) ? 0.03 : 0.0;
+  return 0.5 + c * (1.0 + m);
+}
+vec3 look(vec2 uv) { return texture(u_screen, uv).rgb; }
+vec3 glow(vec2 uv) {
+  vec3 s = vec3(0.0); vec2 px = 1.0 / u_size;
+  for (int i = 0; i < 12; i++) {
+    float a = float(i) * 0.5236; vec2 d = vec2(cos(a), sin(a));
+    s += look(uv + d * px * 3.0) + look(uv + d * px * 7.0);
+  }
+  return s / 24.0;
+}
+void main() {
+  vec2 uv0 = v_uv;
+  vec2 uv = bend(uv0);
+  float t = u_time;
+  float tf = floor(t * 30.0);
+  uv += (vec2(rnd(vec2(tf, 1.0)), rnd(vec2(tf, 2.0))) - 0.5) * crt_jitter * 0.0025;
+  float band = exp(-pow((uv.y - fract(t * 0.21)) * 9.0, 2.0));
+  uv.x += crt_sync * 0.018 * band * sin(uv.y * 140.0 + t * 25.0);
+  bool outside = uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0;
+  if (outside) {
+    vec2 m = clamp(uv, 0.0, 1.0); vec2 r = m + (m - uv) * 0.6;
+    float lit = dot(glow(clamp(r, 0.0, 1.0)), vec3(0.33));
+    float edge = 1.0 - clamp(length(uv - m) * 25.0, 0.0, 1.0);
+    color = vec4(crt_framec * (0.35 + 0.65 * crt_frame) + crt_phosphor * lit * crt_frame * 0.35 * edge, 1.0);
+    return;
+  }
+  float dx = crt_chroma * 0.0025;
+  vec3 c = vec3(look(uv + vec2(dx, 0.0)).r, look(uv).g, look(uv - vec2(dx, 0.0)).b);
+  c += glow(uv) * crt_bloom * 1.4;
+  float lum = dot(c, vec3(0.299, 0.587, 0.114));
+  vec3 tinted = crt_ground + crt_phosphor * lum;
+  c = mix(tinted, c, crt_saturation);
+  c *= 0.4 + crt_brightness * 1.2;
+  c = (c - 0.5) * (0.5 + crt_contrast) + 0.5;
+  vec2 fc = uv0 * u_size;
+  if (crt_raster > 0.5) {
+    float line = 0.5 + 0.5 * cos(6.2831853 * fc.y / 3.0);
+    c *= mix(1.0, 0.45 + 0.55 * line, crt_scan);
+    if (crt_raster > 1.5) {
+      int k = int(mod(fc.x, 3.0));
+      vec3 mask = k == 0 ? vec3(1.0, 0.6, 0.6) : k == 1 ? vec3(0.6, 1.0, 0.6) : vec3(0.6, 0.6, 1.0);
+      c *= mix(vec3(1.0), mask, crt_scan);
+    }
+  }
+  c += (rnd(uv0 * u_size + vec2(t * 61.0, t * 17.0)) - 0.5) * crt_static * 0.35 * (0.4 + crt_phosphor);
+  c *= 1.0 - crt_flicker * 0.25 * rnd(vec2(tf, 7.0));
+  vec2 cc = uv - 0.5;
+  c += crt_phosphor * crt_ambient * 0.12 * (1.0 - smoothstep(0.0, 0.5, length(cc)));
+  float edge = smoothstep(0.0, 0.003, 0.5 - abs(uv.x - 0.5)) * smoothstep(0.0, 0.003, 0.5 - abs(uv.y - 0.5));
+  c *= edge * (1.0 - 0.5 * crt_curvature * dot(cc, cc) * 4.0);
+  color = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+]]
+
+local NUMBERS = { "saturation", "brightness", "contrast", "curvature", "bloom", "burn_in", "static", "chroma",
+                  "jitter", "sync", "flicker", "scanlines", "ambient", "frame" }
+local RASTER = { none = 0, scanlines = 1, pixels = 2 }
+
+local function rgb(hex)
+  local r, g, b = tostring(hex or ""):match("^#?(%x%x)(%x%x)(%x%x)")
+  if not r then return 0, 0, 0 end
+  return tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255
 end
 local function num(name) return tonumber(ext.get(name)) or 0 end
 
 local function values()
-  nc.glass_value("crt_curve", num("curvature")); nc.glass_value("crt_scan", num("scanlines"))
-  nc.glass_value("crt_glow", num("glow")); nc.glass_value("crt_burn", math.min(0.97, num("burn_in")))
-  nc.glass_value("crt_flicker", num("flicker")); nc.glass_value("crt_static", num("static"))
-  nc.glass_value("crt_fringe", num("fringes")); nc.glass_value("crt_bright", num("brightness"))
-  nc.glass_value("crt_vignette", num("vignette"))
-  local t = tint(); nc.glass_value("crt_tint", t[1], t[2], t[3])
+  for _, k in ipairs(NUMBERS) do nc.glass_value("crt_" .. (k == "scanlines" and "scan" or k), num(k)) end
+  nc.glass_value("crt_burn", math.min(0.97, num("burn_in")))
+  nc.glass_value("crt_raster", RASTER[tostring(ext.get("raster"))] or 1)
+  nc.glass_value("crt_phosphor", rgb(ext.get("phosphor")))
+  nc.glass_value("crt_ground", rgb(ext.get("background")))
+  nc.glass_value("crt_framec", rgb(ext.get("frame_colour")))
 end
 
--- the presets of the old Needle's CRT (default/mods/crt/presets), as values of these settings
-local PRESETS = {
-  amber = { phosphor = "#ffb000", curvature = 0.06, scanlines = 0.5, glow = 0.5, burn_in = 0.4, flicker = 0.04, static = 0.05, fringes = 0.6, brightness = 1.15, vignette = 0.4 },
-  clean = { phosphor = "#f2efe6", curvature = 0.0, scanlines = 0.0, glow = 0.0, burn_in = 0.0, flicker = 0.0, static = 0.0, fringes = 0.0, brightness = 1.1, vignette = 0.0 },
-  dos = { phosphor = "#d8d8e8", curvature = 0.045, scanlines = 0.35, glow = 0.3, burn_in = 0.15, flicker = 0.02, static = 0.025, fringes = 0.4, brightness = 1.1, vignette = 0.35 },
-  futuristic = { phosphor = "#4fd8ff", curvature = 0.0, scanlines = 0.2, glow = 0.8, burn_in = 0.3, flicker = 0.0, static = 0.0, fringes = 0.8, brightness = 1.15, vignette = 0.0 },
-  green = { phosphor = "#33ff66", curvature = 0.054, scanlines = 0.5, glow = 0.55, burn_in = 0.45, flicker = 0.032, static = 0.04, fringes = 0.4, brightness = 1.1, vignette = 0.4 },
-  mainframe = { phosphor = "#46ff8c", curvature = 0.015, scanlines = 0.45, glow = 0.4, burn_in = 0.2, flicker = 0.012, static = 0.015, fringes = 0.2, brightness = 1.15, vignette = 0.25 },
-  shadow = { phosphor = "#f2efe6", curvature = 0.036, scanlines = 0.4, glow = 0.35, burn_in = 0.25, flicker = 0.024, static = 0.03, fringes = 0.4, brightness = 1.1, vignette = 0.35 },
-  vintage = { phosphor = "#ffcf7a", curvature = 0.105, scanlines = 0.65, glow = 0.7, burn_in = 0.6, flicker = 0.1, static = 0.125, fringes = 1.6, brightness = 1.1, vignette = 0.6 },
-}
+-- ------------------------------------------------------------------ presets: the old Needle's .conf files
+-- lines of "name value" (# starts a note); every name that's one of this extension's settings is used
+local function read_preset(name)
+  local f = io.open(ext.file("presets/" .. name .. ".conf"), "r")
+  if not f then return nil end
+  local out = {}
+  for line in f:lines() do
+    local k, v = line:match("^%s*([%w_]+)%s+(%S+)")
+    if k and k ~= "preset" and k ~= "enabled" and needle.settings.list["crt." .. k] then out[k] = v end
+  end
+  f:close()
+  return out
+end
 local setting_preset = false
 local function use_preset(name)
-  local p = PRESETS[name]
+  local p = read_preset(tostring(name))
   if not p then return end
   setting_preset = true
-  for k, v in pairs(p) do ext.set(k, v) end
+  for k, v in pairs(p) do
+    local ok, why = ext.set(k, v)
+    if not ok then ext.log("preset " .. tostring(name) .. ": " .. tostring(why)) end
+  end
   setting_preset = false
 end
 
@@ -85,10 +137,11 @@ local function apply()
   if not ext.get("on") then needle.glass(nil); needle.animate(false) return true end
   if not nc.gpu() then needle.say("No GPU here, so no CRT glass (Needle is drawing plain)"); return false end
   values()
-  local ok, why = needle.glass(SHADER, 50)
-  if not ok then needle.say("CRT: " .. tostring(why), 8) return false end
-  -- it moves by itself (flicker, static, burn-in fading): only the glass needs new frames, not the page
-  local moving = num("flicker") > 0 or num("static") > 0 or num("burn_in") > 0
+  local ok, why = needle.glass(BURN, 50, "burn")
+  if ok then ok, why = needle.glass(SCREEN, 51, "screen") end
+  if not ok then needle.glass(nil); needle.say("CRT: " .. tostring(why), 8) return false end
+  -- it moves by itself (flicker, static, jitter, sync, burn-in fading): only the glass needs new frames
+  local moving = num("flicker") > 0 or num("static") > 0 or num("burn_in") > 0 or num("jitter") > 0 or num("sync") > 0
   needle.animate(moving and "glass" or false)
   return true
 end
@@ -104,14 +157,18 @@ end)
 needle.key("ctrl+alt+c", "crt:toggle")
 if needle.dashboard then needle.dashboard.add { title = "CRT screen on/off", key = "Ctrl+Alt+C", run = function() needle.run("crt:toggle") end } end
 
--- clicks are bent the way the picture is, so the mouse lands on what you see
+-- clicks are bent the way the picture is (the same bend as the glass), so the mouse lands on what you see
 needle.replace("mouse", function(original, kind, x, y, ...)
   local k = num("curvature")
-  if ext.get("on") and nc.gpu() and k ~= 0 then
+  if ext.get("on") and nc.gpu() and (k ~= 0 or num("frame") > 0) then
     local w, h = nc.size()
-    local px, py = x / w * 2 - 1, y / h * 2 - 1
-    local f = 1 + k * (px * px + py * py)
-    x, y = math.floor(((px * f) * 0.5 + 0.5) * w), math.floor(((py * f) * 0.5 + 0.5) * h)
+    local cx, cy = x / w - 0.5, y / h - 0.5
+    local d = (cx * cx + cy * cy) * k
+    local f = 1 + (1 + d) * d
+    local e = 0.25 * k
+    local m = 0.03
+    f = f / (1 + e + e * e) * (1 + m)
+    x, y = math.floor((0.5 + cx * f) * w), math.floor((0.5 + cy * f) * h)
   end
   return original(kind, x, y, ...)
 end)

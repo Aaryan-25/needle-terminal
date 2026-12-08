@@ -14,12 +14,12 @@ same way as any other, and follows docs/EXTENSIONS.md.
 | 4 | **Folder tree** ✓ built (`files`) | A folder system like in VS Code | a docked view, `nc.list`, `needle.watch`, `needle.open` | must, **done** |
 | 5 | **Code editor basics** ✓ built (`editor-basics`) | Common code editor extensions | `page.margin`, `page.draw_margin`, `page.draw_line`, `before("doc.insert")` | must, **done** |
 | 6 | **Shortcut-keys manager** ✓ built (`keys`) | Shortcut-keys manager | `needle.commands.keys`, `needle.unkey`, `needle.key` | must, **done** |
-| 7 | **CRT screen** | CRT screen (from the CRT terminal), with all its look settings | `needle.glass` layer, `u_previous`, `nc.glass_value`, `needle.animate` | later |
+| 7 | **CRT screen** | CRT screen (from the CRT terminal), with all its look settings | `needle.glass` layer, `u_previous`, `nc.glass_value`, `needle.animate` | built: the old Needle's two-pass CRT, ported, with its presets |
 | 8 | **Code structurer and colourer** | Automatic code structurer, colourer, and stuff | `page.draw_line`, `doc.changed`, a formatter program before `doc.save` | later |
 | 9 | **Languages manager** | Languages manager | `font:fallback`, `font:shape` (HarfBuzz), `composing`, settings per language | later |
 | 10 | **Media and docs opener** | Media opener. Docs opener. | replace `open`, `nc.picture`, a converter program for PDF/DOCX | later |
 | 11 | **Live view** | The live system running on the right: HTML first, a smaller one for other languages, then Android | a program extension with a panel | later |
-| 12 | **Browser** (two extensions) | A browser openable by commands. Never Chrome or Chromium. **litehtml** and **NetSurf**, one extension each; when both are there you choose which opens a page. Each is its own program drawing in a panel; it fetches through curl and every connection is shown. | program extensions with a panel, the bridge's `ask` call | `litehtml` built, waiting for your check; **NetSurf** later |
+| 12 | **Browser** (two extensions) | A browser openable by commands. Never Chrome or Chromium. **litehtml** and **NetSurf**, one extension each; when both are there you choose which opens a page. Each is its own program drawing in a panel; it fetches through curl and every connection is shown. | program extensions with a panel, the bridge's `ask` call | both built (`litehtml`, `netsurf`), and `browse` (Ctrl+Alt+U) asks which |
 | 13 | **Mask cages and rooms** | Invoke cages or rooms from the Mask, and have extensions from it | `run: mask run <cage> -- …`, commands that open rooms | later (needs Mask) |
 | 14 | **Tiny screens / Raspberry Pi** | (asked: can the port be an extension?) | `NEEDLE_SIZE`, `nc.window_size`, `nc.pixels` sent to the display | later |
 | 15 | **Settings and info** ✓ built (`settings`) | "There needs be a settings manager for extensions." Info tab and settings as one extension. | INFO and SETTINGS tabs (Ctrl+,); settings written in extension.txt with a kind; wrong values refused; changes at once (programs hear `setting <name> <value>`) | built, waiting for your check |
@@ -32,3 +32,9 @@ same way as any other, and follows docs/EXTENSIONS.md.
 
 ## Not planned (said "not now")
 - Audio, video, more than one window: big, and nothing above needs them yet.
+
+## Built after the reviews
+- **Background work**: `needle.task` (pieces between frames; `task.pause`, `task.sleep`, `task.run`).
+- **Programs draw the page**: `line-look` (colours for parts of a line) and `cursor-look`, kept until the line changes.
+- **lsp**: language servers (errors, hover, completion, definition).
+- **netsurf** and **browse**.

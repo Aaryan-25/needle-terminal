@@ -7,6 +7,7 @@
 --   needle.glass(shader [, order])         this extension's layer of the glass (true, or false + why);
 --   needle.glass(nil)                      removes it. Layers stack: lower order first. (See glass.c.)
 --   needle.animate(true / "glass" / false) draw every frame while something moves ("glass": only the glass)
+--   needle.task(fn [, {done=, failed=}]) → task   background work, in small pieces between frames (below)
 -- Each belongs to the extension that asked (touch.owner), runs as it (errors are its errors), and goes when it's off.
 
 local touch = require "touch"
@@ -47,6 +48,79 @@ touch.on("tick", function(now)
   if soonest < math.huge then needle.wake_in(math.max(0, soonest - nc.time())) end
 end)
 
+-- ------------------------------------------------------------------ background work
+-- needle.task(function(task) … end [, { done = fn(results…), failed = fn(why) }]) → task
+-- The function runs a little at a time, between frames, so typing never waits for it. Inside it:
+--   task.pause()            give Needle its turn if this piece has run long enough (cheap: call it often)
+--   task.sleep(seconds)     wait without blocking anything
+--   task.run(argv [, opts]) start a program and wait for it to end → output, errors, exit code
+-- task:stop() ends it; task.running says if it still is. A piece that runs 2 s without pausing is stopped
+-- (the journal says where). Tasks go when their extension is turned off.
+services.tasks = {}
+local SLICE = 0.006                                     -- how long one piece may run before pause() gives way
+local Task = {}
+Task.__index = Task
+function Task:stop() self.running = false end
+function services.task(fn, how)
+  assert(type(fn) == "function", "needle.task(function(task) … end)")
+  how = how or {}
+  local t = setmetatable({ owner = touch.owner, running = true, wake = 0, done = how.done, failed = how.failed }, Task)
+  local api = {}
+  function api.pause() if nc.time() - t.slice_start >= SLICE then coroutine.yield() end end
+  function api.sleep(seconds) t.wake = nc.time() + (tonumber(seconds) or 0); coroutine.yield() end
+  function api.run(argv, opts)
+    if needle.sandbox and needle.sandbox.limited[t.owner] then return nil, t.owner .. " has power: limited: no programs", -1 end
+    local p, why = nc.run(argv, opts)
+    if not p then return nil, why, -1 end
+    local out, err = {}, {}
+    while true do
+      local alive, code = p:alive()
+      out[#out + 1] = p:read(); err[#err + 1] = p:read_errors()
+      if not alive then p:close(); return table.concat(out), table.concat(err), code end
+      t.wake = nc.time() + 0.01; coroutine.yield()
+    end
+  end
+  t.api = api
+  t.co = coroutine.create(function() return fn(api) end)
+  services.tasks[#services.tasks + 1] = t
+  needle.wake_in(0)
+  return t
+end
+local function step(t)
+  local deadline = nc.time() + touch.limit
+  t.slice_start = nc.time()
+  debug.sethook(t.co, function()                       -- the same watchdog as hooks have, inside the task
+    if nc.time() > deadline then error("a task ran " .. touch.limit .. " s without task.pause()", 2) end
+  end, "", 100000)
+  local r = table.pack(coroutine.resume(t.co))
+  if not r[1] then
+    t.running = false
+    journal.add("error", t.owner, "its task failed: " .. tostring(r[2]))
+    if t.failed then touch.guard(t.owner, t.failed, tostring(r[2])) end
+  elseif coroutine.status(t.co) == "dead" then
+    t.running = false
+    if t.done then touch.guard(t.owner, t.done, table.unpack(r, 2, r.n)) end
+  end
+end
+touch.on("tick", function(now)
+  if #services.tasks == 0 then return end
+  local stop_at = nc.time() + 0.012                     -- at most ~12 ms of tasks per tick: the screen stays smooth
+  local soon = math.huge
+  for i = #services.tasks, 1, -1 do
+    local t = services.tasks[i]
+    if not t.running then table.remove(services.tasks, i)
+    elseif now >= t.wake and nc.time() < stop_at then
+      local before = touch.owner
+      touch.owner = t.owner                              -- (what it makes belongs to its extension)
+      step(t)
+      touch.owner = before
+      if not t.running then table.remove(services.tasks, i) end
+    end
+    if t.running then soon = math.min(soon, t.wake) end
+  end
+  if soon < math.huge then needle.wake_in(math.max(0, soon - nc.time())) end
+end)
+
 -- ------------------------------------------------------------------ watching files
 local Watch = {}
 Watch.__index = Watch
@@ -72,16 +146,24 @@ touch.on("tick", function()
   for _, n in ipairs(nc.watch_news()) do touch.emit("file.changed", n[1], n[2]) end
 end)
 
--- ------------------------------------------------------------------ the glass, a layer per extension
-function services.glass(shader, order)
-  local name = touch.owner
+-- ------------------------------------------------------------------ the glass, layers per extension
+-- needle.glass(shader [, order [, part]]): an extension's layer; with `part` ("burn", "screen" …) it can have
+-- several, each its own pass (one's output is the next one's u_screen). needle.glass(nil [, nil, part]) removes one;
+-- needle.glass(nil) removes all of its layers.
+function services.glass(shader, order, part)
+  local owner = touch.owner
+  services.layers[owner] = services.layers[owner] or {}
+  local mine = services.layers[owner]
+  local name = part and (owner .. ":" .. tostring(part)) or owner
   if shader == nil or shader == "" then
-    services.layers[name] = nil
-    if nc.gpu() then nc.glass(name, "") end
+    local names = {}
+    if part then names[1] = name else for n in pairs(mine) do names[#names + 1] = n end end
+    for _, n in ipairs(names) do mine[n] = nil; if nc.gpu() then nc.glass(n, "") end end
+    if next(mine) == nil then services.layers[owner] = nil end
     return true
   end
   local ok, why = nc.glass(name, shader, order or 0)
-  if ok then services.layers[name] = true end
+  if ok then mine[name] = true elseif next(mine) == nil then services.layers[owner] = nil end
   return ok, why
 end
 
@@ -103,8 +185,12 @@ end
 -- ------------------------------------------------------------------ taking it all back
 function services.remove_owner(owner)
   for _, t in ipairs(services.timers) do if t.owner == owner then t.stopped = true end end
+  for _, t in ipairs(services.tasks) do if t.owner == owner then t.running = false end end
   for i = #services.watches, 1, -1 do if services.watches[i].owner == owner then services.watches[i]:stop() end end
-  if services.layers[owner] then services.layers[owner] = nil; if nc.gpu() then nc.glass(owner, "") end end
+  if services.layers[owner] then
+    for n in pairs(services.layers[owner]) do if nc.gpu() then nc.glass(n, "") end end
+    services.layers[owner] = nil
+  end
   if services.animating[owner] then services.animating[owner] = nil; frames() end
 end
 
@@ -112,6 +198,8 @@ end
 function services.of(owner)
   local n = { timers = 0, watches = {}, glass = services.layers[owner] and true or false, animating = services.animating[owner] and true or false }
   for _, t in ipairs(services.timers) do if t.owner == owner and not t.stopped then n.timers = n.timers + 1 end end
+  n.tasks = 0
+  for _, t in ipairs(services.tasks) do if t.owner == owner and t.running then n.tasks = n.tasks + 1 end end
   for _, w in ipairs(services.watches) do if w.owner == owner then n.watches[#n.watches + 1] = w.path end end
   return n
 end

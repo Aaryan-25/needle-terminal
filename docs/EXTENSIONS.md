@@ -27,8 +27,9 @@ There are two kinds:
   most of what a Lua extension can: hear any touch point (with what changed, field by field), stop or replace one
   (Needle asks it and waits a moment; a program too slow to answer isn't asked again for 10 s), make touch points
   of its own, add commands, keys and settings, work on any open document, mark words and margins on the page,
-  and draw its own panels and full-window overlays. What it can't do is run code inside Needle: it can't replace
-  how a line is drawn or how the cursor moves (that's Lua's), and everything goes through the bridge's messages.
+  colour a line's words and shape the cursor (sent once, drawn every frame without asking), and draw its own
+  panels and full-window overlays. What it can't do is run code inside Needle on every frame: everything goes
+  through the bridge's messages.
 
 The extensions that come with Needle live in Needle's own `extensions/` folder, made the same way, and can be
 turned off like any other (`needle --safe` starts with none of them: the bare notepad). One of yours with the
@@ -47,6 +48,10 @@ same name replaces it. They are:
 - **word-editing**: Ctrl+←/→, Ctrl+Backspace/Delete, double and triple click, Home to the first word
 - **command-palette**: Ctrl+Shift+P runs any command by its name
 - **position**: line and column on the bottom line (a `power: limited` extension: a small example of one)
+- **crt**: the old Needle's CRT, two layers of the glass (`needle.glass(shader, order, part)`), presets in presets/
+- **lsp**: language servers, a Python program: marks, margin signs, hover, completion, definition
+- **litehtml**, **netsurf**: browsers (programs drawing a panel); **browse**: Ctrl+Alt+U, asks which
+- **colours**, **format**, **languages**, **media**, **live**, **tiny-screen**
 
 ## Your first extension in five minutes
 
@@ -221,10 +226,12 @@ the rest    needle.journal.add(kind, who, text)   needle.extensions (list, by_na
             needle.extensions.give_kind(name, {start = fn(rec) → true | false, why;  stop = fn(rec);  about = "…"})
             needle.animate(true/false)  (draw every frame while you move something; off by itself when you're off)
 time        needle.later(seconds, fn) → t   needle.every(seconds, fn) → t   t:stop()
+background  needle.task(function(task) … task.pause() / task.sleep(s) / task.run(argv) … end [, {done=, failed=}])
 files       needle.watch(path) → w | nil, why  → the signal "file.changed" (path, changed|made|gone|moved)  w:stop()
 keys        needle.unkey(keys [, command])   takes a key away (from Needle's own commands too) until you're off
 panels      needle.dock(view, side, size) → dock (dock.size = 0 minimises)   needle.undock(view)
-glass       needle.glass(shader [, order]) → true | false, why   needle.glass(nil) (your layer of the glass)
+glass       needle.glass(shader [, order [, part]]) → true | false, why   needle.glass(nil) (your layers of the glass;
+            a part name gives you several passes, each one's output the next one's u_screen)
 ```
 
 A Lua extension also gets its own table as `...`:
@@ -377,6 +384,8 @@ panel-keys <name> <keys…>
 overlay <name>  ·  overlay-close <name>   (a view over the whole window; draw on it like a panel)
 mark <doc> <line> <col> <col> <underline|box|back> <colour>
 margin <doc> <line> <colour> <words>  ·  marks-clear <doc>     (doc: its path; "" for the page shown)
+line-look <doc> <line> <col> <col> <colour> [<col> <col> <colour> …]   (colours kept until that line changes)
+cursor-look <bar|block|underline|usual> [colour]
 panel-close <name>
 bye
 ```

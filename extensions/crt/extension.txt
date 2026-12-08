@@ -1,19 +1,27 @@
 name: crt
-about: An old CRT screen over everything, like cool-retro-term: curved glass, scanlines, glow, burn-in, flicker, static, colour fringes, a phosphor colour. Every part is a setting. Ctrl+Alt+C turns it on and off.
+about: The old Needle's CRT screen, ported: two passes on the glass (burn-in, then the screen: curved glass, bloom, colour bleed, jitter, sync, scanlines or pixels, static, flicker, ambient light, the frame). Every part is a setting; 8 presets from the old Needle. Ctrl+Alt+C turns it on and off.
 kind: lua
 run: init.lua
 version: 1
 author: Needle
 key: ctrl+alt+c
-setting: on = false | The CRT screen is on.
-setting: preset = custom | one of custom, amber, green, dos, mainframe, futuristic, vintage, shadow, clean | Choosing one sets all the others at once (from the old Needle's CRT); then change any of them.
-setting: curvature = 0.06 | number 0 to 0.5 | How much the glass bulges (0 = flat).
-setting: scanlines = 0.30 | number 0 to 1 | How dark the lines between rows are (0 = none).
-setting: glow = 0.35 | number 0 to 1 | Light bleeding around letters (0 = none).
-setting: burn_in = 0.55 | number 0 to 0.95 | How slowly old letters fade (0 = at once, 0.9 = very slowly).
-setting: flicker = 0.04 | number 0 to 1 | How much the brightness trembles (0 = steady).
-setting: static = 0.05 | number 0 to 1 | Noise over the screen (0 = none).
-setting: fringes = 1.0 | number 0 to 5 | Red and blue edges, in pixels (0 = none).
-setting: brightness = 1.0 | number 0.2 to 3 | Overall brightness.
-setting: vignette = 0.35 | number 0 to 1 | Darker corners (0 = none).
-setting: phosphor = white | one of white, green, amber, a colour | The colour of the light: white, green, amber, or #rrggbb.
+setting: on = false | on/off | The CRT screen is on.
+setting: preset = custom | one of custom, shadow, amber, green, dos, mainframe, futuristic, vintage, clean | Choosing one sets all the others at once (the old Needle's presets, in presets/); then change any of them.
+setting: phosphor = #f2efe6 | colour | The colour of the light.
+setting: background = #020202 | colour | The glass when it's dark.
+setting: saturation = 0 | number 0 to 1 | 0: every colour in the phosphor's light; 1: the page's own colours.
+setting: brightness = 0.5 | number 0 to 1 | Overall brightness.
+setting: contrast = 0.55 | number 0 to 1 | Contrast.
+setting: curvature = 0.12 | number 0 to 1 | How much the glass bulges (0 = flat).
+setting: bloom = 0.35 | number 0 to 1 | Light spreading around bright letters.
+setting: burn_in = 0.25 | number 0 to 0.97 | How slowly old letters fade (0 = at once).
+setting: static = 0.06 | number 0 to 1 | Noise over the screen.
+setting: chroma = 0.10 | number 0 to 1 | Colour bleeding sideways (red and blue edges).
+setting: jitter = 0.03 | number 0 to 1 | The picture trembling.
+setting: sync = 0.03 | number 0 to 1 | A band of bad horizontal sync rolling down.
+setting: flicker = 0.06 | number 0 to 1 | The brightness trembling.
+setting: raster = scanlines | one of none, scanlines, pixels | Lines between rows, or the red-green-blue pixel mask.
+setting: scanlines = 0.40 | number 0 to 1 | How strong the lines (or the pixel mask) are.
+setting: ambient = 0.20 | number 0 to 1 | The room's light on the glass.
+setting: frame = 0.35 | number 0 to 1 | The plastic frame around the glass, lit by the screen.
+setting: frame_colour = #0e0e0e | colour | The frame's colour.

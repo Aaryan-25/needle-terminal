@@ -18,6 +18,8 @@ for line in sys.stdin:
         say("margin", "", 1, "#00ff00", "!")
         say("overlay", "big"); say("draw", "big", "clear #000080")
         say("call", "c1", "docs")
+        say("line-look", "", 1, 1, 5, "#00ffff")
+        say("cursor-look", "block", "#ff00ff")
     elif w[0] == "reply" and w[1] == "c1":
         other = [d for d in w[3:] if d.endswith("other.txt")][0]
         say("call", "c2", "text", "doc=" + other)
@@ -52,6 +54,13 @@ w, _, px = nc.pixels()
 local red = 0
 for y = 0, 60 do for x = 0, 600 do local rr, gg, bb = at(x, y); if rr > 60 and gg < 40 and bb < 40 then red = red + 1 end end end
 test.check(red > 20 and E.by_name.bridge.runtime_errors == 0, "its marks are drawn on the page (" .. red .. " red pixels)")
+local cyan, magenta = 0, 0
+for y = 0, 60 do for x = 0, 600 do local rr, gg, bb = at(x, y)
+  if rr < 40 and gg > 150 and bb > 150 then cyan = cyan + 1 end
+  if rr > 120 and gg < 60 and bb > 120 then magenta = magenta + 1 end
+end end
+test.check(cyan > 5, "a line's look (its first word in cyan) is drawn without asking (" .. cyan .. ")")
+test.check(magenta > 5, "and the cursor's look (a magenta block) (" .. magenta .. ")")
 -- a slow before-hook: asked once, then not for 10 s
 local t0 = nc.time()
 needle.main.doc:save(nc.config_dir .. "/a.txt")

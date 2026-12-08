@@ -830,7 +830,7 @@ class Browser : public document_container
             c.set_font(ui->data.data(), (int) ui->data.size(), 13);
             cv_font = ui;
             c.set_color(canvas_ity::fill_style, 0.2f, 0.2f, 0.2f, 1);
-            string line = status.empty() ? (address.empty() ? "litehtml — Ctrl+Alt+U opens an address" : address) : status;
+            string line = status.empty() ? (address.empty() ? "litehtml — Ctrl+Alt+U (or Ctrl+L here) opens an address" : address) : status;
             c.fill_text(line.c_str(), 8, 17, (float) W - 16);
         }
         if(doc && page_height() > H - BAR)
@@ -1154,7 +1154,6 @@ int main()
     send({"command", "litehtml:close", "Closes the litehtml panel."});
     send({"command", "litehtml:home", "Opens your home page (setting litehtml.home)."});
     send({"command", "litehtml:bookmark", "Bookmarks the page shown (Ctrl+D in the panel); Ctrl+Alt+U offers them."});
-    send({"key", "ctrl+alt+u", "litehtml:open"});
     send({"key", "ctrl+alt+b", "litehtml:show-this-page"});
     // its settings are in extension.txt; it reads them once, then hears "setting <name> <value>" when one changes
     send({"on", "doc.save"});

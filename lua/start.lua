@@ -50,7 +50,7 @@ needle.dock, needle.undock = views.dock, views.undock
 
 local services = require "services"
 needle.services = services
-needle.later, needle.every, needle.watch = services.later, services.every, services.watch
+needle.later, needle.every, needle.watch, needle.task = services.later, services.every, services.watch, services.task
 needle.glass, needle.animate = services.glass, services.animate
 
 needle.Doc = require "doc"

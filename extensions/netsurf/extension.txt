@@ -1,0 +1,12 @@
+# NetSurf, the real browser (its framebuffer version, netsurf-fb), shown in a panel on the right.
+name: netsurf
+about: The NetSurf browser in a panel on the right: HTML and CSS well (no JavaScript), its own address bar and buttons. It runs as its own program; this extension shows its screen and gives it your clicks and keys, and writes every address it fetches in the journal. Needs the netsurf-fb package. When litehtml is also on, its Ctrl+Alt+U asks which browser opens the page.
+kind: program
+run: python3 -u netsurf.py
+version: 1
+author: Needle
+network: yes
+reads: home
+setting: home = about:welcome | words | The page NetSurf opens first.
+setting: width = 560 | whole number 320 to 3000 | How wide the NetSurf panel is, in pixels.
+setting: fps = 12 | whole number 1 to 30 | At most this many pictures a second from NetSurf.
