@@ -4,6 +4,7 @@
 --   Ctrl+Alt+G   fetch that program's source (mask source) and open it in the folder tree.
 --   Ctrl+Alt+S   quick save: a save of the whole system, named by the time (mask save).
 --   Commands: "map:saves" opens your saves in the folder tree.
+--   The folder tree shows each file in the map's colours: from Guix, yours, or closed / unknown.
 -- Mask does the work; this only asks it and shows the answer. Programs run in the background:
 -- Needle never waits for them.
 
@@ -153,6 +154,36 @@ end, free)
 needle.key("ctrl+alt+i", "map")
 needle.key("ctrl+alt+g", "map:source")
 needle.key("ctrl+alt+s", "map:save")
+
+-- ------------------------------------------------------------------ the folder tree in the map's colours
+-- From Guix (readable, with a recipe and source), yours, or closed / unknown (firmware, programs with no recipe).
+-- Worked out here, from the file itself, so the tree stays fast: no program is asked for each row.
+local kind_of = {}                                     -- path -> "guix" | "yours" | "closed" | false (kept until files change)
+local function classify(path, folder)
+  local real = nc.real_path(path) or path
+  local store = ext.get("store")
+  if real:sub(1, #store + 1) == store .. "/" then
+    return (real:find("firmware", 1, true) or real:find("microcode", 1, true)) and "closed" or "guix"
+  end
+  if folder then return false end
+  local f = io.open(real, "rb")
+  if not f then return false end
+  local head = f:read(512) or ""
+  f:close()
+  if head:sub(1, 4) == "\127ELF" then return "closed" end      -- a program with no recipe
+  if head:find("\0", 1, true) then return false end            -- data, not code: the usual colour
+  return "yours"
+end
+
+needle.replace("files.row_colour", function(original, row)
+  if not ext.get("colours") then return original(row) end
+  if kind_of[row.path] == nil then kind_of[row.path] = classify(row.path, row.folder) end
+  local kind = kind_of[row.path]
+  if not kind then return original(row) end
+  return ext.get("colour_" .. kind)
+end)
+needle.on("file.changed", function() kind_of = {} end)
+needle.on("setting.changed", function(name) if name:find("^map%.") then kind_of = {}; nc.redraw() end end)
 
 -- Follow: while the map is open, moving to another file shows that file.
 needle.after("open", function(_, path)

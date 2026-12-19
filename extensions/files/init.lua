@@ -12,6 +12,7 @@
 --
 -- For other extensions: needle.files.root (the folder), needle.files.open_folder(path), needle.files.selected().
 -- Touch point "files.row" (row) → words: what a row says (an icons or git-status extension changes it).
+-- Touch point "files.row_colour" (row) → a colour, or nil for the usual one (the map extension uses it).
 
 local ext = ...
 
@@ -105,6 +106,9 @@ end
 needle.action("files.row", "What one row of the folder tree says.", function(row)
   return row.name
 end, { args = "row {path, name, folder, depth}", answer = "words" })
+needle.action("files.row_colour", "The colour of one row's words (nil: the usual colour).", function(row)
+  return nil
+end, { args = "row {path, name, folder, depth}", answer = "colour or nil" })
 
 -- something changed on disk in a folder we show: read it again
 local pending = false
@@ -155,7 +159,9 @@ function Tree:draw(x, y, w, h)
     local ix = x + 10 + r.depth * 14
     if r.folder then font:text(files.open[r.path] and "▾" or "▸", ix, ry + 2, color) end
     local ok, words = needle.touch.guard(ext.name, needle.call, "files.row", r)
-    font:text(ok and tostring(words) or r.name, ix + 14, ry + 2, (r.folder or picked and focused) and color or color)
+    local cok, own = needle.touch.guard(ext.name, needle.call, "files.row_colour", r)
+    local wcolor = (not (picked and focused) and cok and type(own) == "string") and own or color
+    font:text(ok and tostring(words) or r.name, ix + 14, ry + 2, wcolor)
     if not r.folder and r.path == current then font:text("•", x + w - 18, ry + 2, color) end
   end
   if #files.rows == 0 then font:text("(empty)", x + 24, top + 2, look.dim) end

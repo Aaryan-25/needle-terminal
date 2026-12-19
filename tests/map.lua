@@ -41,3 +41,20 @@ needle.set("map.mask", dir .. "/no-such-mask")
 test.key("ctrl+alt+i")
 test.wait(5, function() return v.state:find("couldn", 1, true) end)
 test.check(v.state:find("couldn", 1, true) ~= nil, "a missing mask is explained (" .. tostring(v.state) .. ")")
+
+-- The folder tree in the map's colours.
+local store = dir .. "/store"
+nc.make_folder(store); nc.make_folder(store .. "/hash-grep-3.11"); nc.make_folder(store .. "/hash-linux-firmware-1")
+f = io.open(store .. "/hash-grep-3.11/grep", "w"); f:write("\127ELF a Guix program\n"); f:close()
+f = io.open(store .. "/hash-linux-firmware-1/blob", "w"); f:write("blob\n"); f:close()
+f = io.open(dir .. "/notes.txt", "w"); f:write("my notes\n"); f:close()
+f = io.open(dir .. "/downloaded", "w"); f:write("\127ELF from a website\n"); f:close()
+needle.set("map.store", store)
+local function colour(path, folder) return needle.call("files.row_colour", { path = path, name = path:match("[^/]+$"), folder = folder, depth = 0 }) end
+test.check(colour(store .. "/hash-grep-3.11/grep") == "#5dcaa5", "a Guix program is teal")
+test.check(colour(store .. "/hash-linux-firmware-1/blob") == "#f0997b", "firmware is closed")
+test.check(colour(dir .. "/notes.txt") == "#afa9ec", "your text is yours")
+test.check(colour(dir .. "/downloaded") == "#f0997b", "a program with no recipe is closed")
+test.check(colour(dir, true) == nil, "a folder of yours keeps the usual colour")
+needle.set("map.colours", false)
+test.check(colour(dir .. "/notes.txt") == nil, "colours can be turned off")

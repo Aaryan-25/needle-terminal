@@ -143,6 +143,7 @@ Made by Needle from itself (`lua/reference.lua` and what's running): if it's her
 | `extension.off` | signal | its record | An extension was turned off, failed or is reloading: everything it made is being taken away. |
 | `file.changed` | signal | path, kind (changed/made/gone/moved) | A file or folder being watched (needle.watch) changed on disk. |
 | `files.row` | action (files) | row {path, name, folder, depth} | What one row of the folder tree says. |
+| `files.row_colour` | action (files) | row {path, name, folder, depth} | The colour of one row's words (nil: the usual colour). |
 | `focus` | signal | true / false | The window got or lost the keyboard. |
 | `key` | action | keys ("ctrl+s"), repeating (true while held down) | A key was pressed: runs the command bound to it, if it can run now. |
 | `key_up` | signal | keys | A key was let go. |
