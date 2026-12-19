@@ -7,7 +7,7 @@ needs: panels, files
 version: 1
 author: Aaryan
 key: ctrl+alt+i
-setting: mask = mask | words | The mask command (a full path if it isn't on your PATH).
+setting: mask = /usr/local/bin/mask | words | The mask command (its full path: doas only allows it by its full path).
 setting: saves = /saves | folder | Where Mask keeps your saves.
-setting: admin = sudo -n | words | How root commands run (saving needs root). Empty to run mask as you.
+setting: admin = doas -n | words | How root commands run (saving needs root): doas, or sudo -n. Empty to run mask as you.
 setting: follow = true | on/off | While the map is open, show the file you're on as you move between files.
