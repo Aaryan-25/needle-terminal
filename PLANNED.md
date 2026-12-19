@@ -22,6 +22,7 @@ same way as any other, and follows docs/EXTENSIONS.md.
 | 12 | **Browser** (two extensions) | A browser openable by commands. Never Chrome or Chromium. **litehtml** and **NetSurf**, one extension each; when both are there you choose which opens a page. Each is its own program drawing in a panel; it fetches through curl and every connection is shown. | program extensions with a panel, the bridge's `ask` call | both built (`litehtml`, `netsurf`), and `browse` (Ctrl+Alt+U) asks which |
 | 13 | **Mask cages and rooms** | Invoke cages or rooms from the Mask, and have extensions from it | `run: mask run <cage> -- …`, commands that open rooms | later (needs Mask) |
 | 14 | **Tiny screens / Raspberry Pi** | (asked: can the port be an extension?) | `NEEDLE_SIZE`, `nc.window_size`, `nc.pixels` sent to the display | later |
+| 16 | **Map** ✓ built (`map`) | The map: everything in the OS on the map, readable, through Mask | `mask where` / `mask source` in the background, a panel, `needle.files.open_folder` | built |
 | 15 | **Settings and info** ✓ built (`settings`) | "There needs be a settings manager for extensions." Info tab and settings as one extension. | INFO and SETTINGS tabs (Ctrl+,); settings written in extension.txt with a kind; wrong values refused; changes at once (programs hear `setting <name> <value>`) | built, waiting for your check |
 
 ## Order for the "must" ones

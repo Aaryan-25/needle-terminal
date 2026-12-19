@@ -1,0 +1,13 @@
+# The map: what a file is and where it came from, from Mask (mask-security).
+name: map
+about: The map, on the right (Ctrl+Alt+I): what the file you're on is, which Guix program it belongs to, and its source (Ctrl+Alt+G opens it). Your saves in the folder tree, and quick save. Needs Mask installed.
+kind: lua
+run: init.lua
+needs: panels, files
+version: 1
+author: Aaryan
+key: ctrl+alt+i
+setting: mask = mask | words | The mask command (a full path if it isn't on your PATH).
+setting: saves = /saves | folder | Where Mask keeps your saves.
+setting: admin = sudo -n | words | How root commands run (saving needs root). Empty to run mask as you.
+setting: follow = true | on/off | While the map is open, show the file you're on as you move between files.

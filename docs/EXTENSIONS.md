@@ -54,6 +54,7 @@ same name replaces it. They are:
 - **crt**: the old Needle's CRT, two layers of the glass (`needle.glass(shader, order, part)`), presets in presets/
 - **lsp**: language servers, a Python program: marks, margin signs, hover, completion, definition
 - **litehtml**, **netsurf**: browsers (programs drawing a panel); **browse**: Ctrl+Alt+U, asks which
+- **map**: Mask's map on the right (Ctrl+Alt+I): what a file is, its Guix program and source (Ctrl+Alt+G), quick save (Ctrl+Alt+S)
 - **colours**, **format**, **languages**, **media**, **live**, **tiny-screen**
 
 ## Your first extension in five minutes
