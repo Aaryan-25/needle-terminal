@@ -1,7 +1,7 @@
 -- the terminal: asks once (wall: no), then a real shell in a panel, colours, keys, full window, and its end
-if not os.execute("command -v python3 >/dev/null 2>&1") then test.check(true, "no python3: skipped") return end
 local E = needle.extensions
 local rec = E.by_name.terminal
+if not (rec and io.open(rec.dir .. "/terminal")) then test.check(false, "the terminal isn't built (make)") return end
 test.check(rec and rec.no_wall, "it's there, and asks for no wall")
 test.check(E.asks(rec):find("wall: no", 1, true), "no wall is asked for, even of one that comes with Needle")
 E.turn_off("terminal"); E.turn_on("terminal")

@@ -19,8 +19,8 @@ It comes with extensions, made the same way as yours and turned off the same way
 - **crt**: the old Needle's CRT screen (Ctrl+Alt+C) · **colours**, **format**, **languages**, **media**, **live**
   (Ctrl+Alt+L), **tiny-screen**
 - **terminal**: your shell in a panel at the bottom (Ctrl+\`) or over the whole window (Ctrl+Shift+\`); the wheel
-  scrolls back, drag and Ctrl+Shift+C copies, Ctrl+Shift+V pastes. It runs your shell with no wall, so it's off
-  until you allow it once: Ctrl+Shift+X, pick terminal, Space
+  scrolls back, drag and Ctrl+Shift+C copies, Ctrl+Shift+V pastes. A program in C (`make` builds it). It runs your
+  shell with no wall, so it's off until you allow it once: Ctrl+Shift+X, pick terminal, Space
 - **lsp**: language servers: errors marked, F1 what's under the cursor, Ctrl+Space completion, F12 definition
 - **litehtml** and **netsurf**: two browsers in a panel; **browse** (Ctrl+Alt+U) asks which, when both are on
 

@@ -2,6 +2,7 @@
 # `make test` runs every test in tests/ with no window on screen. `make install` puts it in ~/.local
 # (PREFIX=/usr/local with sudo for everyone).
 # Needs: a C compiler, make, pkg-config, SDL3, and the OpenGL ES 3 headers (see README.md). Lua comes with it.
+# The terminal extension (extensions/terminal/terminal.c) needs only the C library.
 # Optional: HarfBuzz (see below).
 
 CC      ?= cc
@@ -23,7 +24,7 @@ SRC     := $(wildcard src/*.c)
 LUA_SRC := $(wildcard vendor/lua/*.c)
 LUA_OBJ := $(LUA_SRC:.c=.o)
 
-all: needle
+all: needle extensions/terminal/terminal
 
 # Lua is compiled once into .o files (it never changes); Needle's own C every time
 # LUA_IDSIZE=512: error messages keep a long file path whole (so "Enter opens it at the line" works anywhere)
@@ -32,6 +33,10 @@ vendor/lua/%.o: vendor/lua/%.c Makefile
 
 needle: $(SRC) src/needle.h $(LUA_OBJ)
 	$(CC) $(CFLAGS) -o $@ $(SRC) $(LUA_OBJ) $(LDLIBS)
+
+# the terminal (extensions/terminal): a program of its own, in C, built here so `make` makes everything
+extensions/terminal/terminal: extensions/terminal/terminal.c
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -o $@ $< -lutil -lm
 
 test: needle
 	@fail=0; for t in tests/*.lua; do NEEDLE_CONFIG=$$(mktemp -d) ./needle --test $$t || fail=1; done; \
@@ -43,12 +48,12 @@ reference: needle
 check: needle
 	./needle --check
 
-install: needle
+install: needle extensions/terminal/terminal
 	install -Dm755 needle $(DESTDIR)$(PREFIX)/bin/needle
 	mkdir -p $(DESTDIR)$(PREFIX)/share/needle
 	for d in lua extensions docs fonts sdk; do if [ -d $$d ]; then cp -r $$d $(DESTDIR)$(PREFIX)/share/needle/; fi; done
 
 clean:
-	rm -f needle vendor/lua/*.o
+	rm -f needle vendor/lua/*.o extensions/terminal/terminal
 
 .PHONY: all test check install clean reference

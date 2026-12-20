@@ -1,9 +1,9 @@
-# A terminal: your shell in a panel at the bottom, or over the whole window.
+# A terminal: your shell in a panel at the bottom, or over the whole window. A program in C (terminal.c); `make` builds it.
 name: terminal
 about: Your shell in a panel at the bottom (Ctrl+`), or over the whole window (Ctrl+Shift+`). Ctrl+` again goes back to the page and back. Wheel: scroll back. Ctrl+Shift+C / Ctrl+Shift+V: copy (drag to select) and paste. It runs your shell as you, with no wall, so it asks you once in the manager (Space, then allow).
 kind: program
-run: python3 -u terminal.py
-version: 1
+run: ./terminal
+version: 2
 author: Needle
 power: full
 wall: no
