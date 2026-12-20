@@ -5,6 +5,8 @@
  *   watch_poll(fn)   called by the loop: fn(path, kind) for each change; kind: "changed", "made", "gone", "moved"
  * Nothing here waits: the inotify line is non-blocking.
  */
+// HOW THIS FILE FITS: door.c gives Lua nc.watch / nc.unwatch, which call watch_add / watch_remove.
+// The main loop (through door.c) calls watch_poll often, and each change becomes an event for Lua.
 #include "needle.h"
 #include <errno.h>
 #include <limits.h>
@@ -13,11 +15,17 @@
 #include <sys/inotify.h>
 #include <unistd.h>
 
+// fd = the one inotify "line" from Linux (-1 until the first watch). watches[] remembers which number
+// (wd) belongs to which path, so a change can be reported with its path. At most 256 at once.
 #define MAX_WATCHES 256
 static int fd = -1;
 static struct { int wd; char path[1024]; } watches[MAX_WATCHES];
 static int nwatches;
 
+// HOW watch_add() WORKS: open inotify the first time -> refuse paths too long for the list (ENAMETOOLONG)
+// -> refuse when the list is full (ENOSPC) -> ask Linux to watch for writes, new/removed/moved names and
+// attribute changes -> if Linux gives a number we already have (same file twice), return it without adding
+// a second entry -> otherwise remember (number, path) and return the number.
 int watch_add(const char *path) {
     if (fd < 0) {
         fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
@@ -35,6 +43,7 @@ int watch_add(const char *path) {
     return wd;
 }
 
+// Finds the entry, tells Linux to stop, and fills its hole with the last entry (order doesn't matter).
 void watch_remove(int wd) {
     for (int i = 0; i < nwatches; i++)
         if (watches[i].wd == wd) {
@@ -44,6 +53,12 @@ void watch_remove(int wd) {
         }
 }
 
+// HOW watch_poll() WORKS: nothing to do if no watches. Read the news in up to 8 rounds of 8 KB (so a flood
+// of changes can't hold up one frame). Each news item names a watch number (wd) and maybe a name inside a
+// folder. Find the path for that number (unknown number: skip it), build "folder/name", then decide the kind:
+// created or moved here = "made"; deleted = "gone"; moved away = "moved"; anything else = "changed".
+// The order of those checks matters: an item with several flags gets the first that matches.
+// `buf` must be aligned like inotify_event, because the items are read straight out of it.
 void watch_poll(void (*fn)(const char *path, const char *kind)) {
     if (fd < 0 || nwatches == 0) return;
     char buf[8192] __attribute__((aligned(__alignof__(struct inotify_event))));

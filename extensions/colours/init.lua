@@ -9,6 +9,9 @@
 
 local ext = ...
 
+-- words(): turns "a b c" into a set {a=true, b=true, c=true} for fast "is this a keyword?" checks.
+-- LANGS: per language: file endings, keywords, line comment, block comment open/close, quote letters;
+-- hash = lines starting with # (C's #include) get their own colour; markdown is handled separately.
 local function words(s) local t = {} for w in s:gmatch("%S+") do t[w] = true end return t end
 local LANGS = {
   lua = { ends = { "lua" }, keywords = words "and break do else elseif end false for function goto if in local nil not or repeat return then true until while",
@@ -29,6 +32,7 @@ local by_end = {}
 for name, l in pairs(LANGS) do l.name = name; for _, e in ipairs(l.ends) do by_end[e] = l end end
 needle.colours = { languages = LANGS, by_end = by_end }
 
+-- Two colour sets. The "colours.kind" action answers the colour for a kind of piece; another extension can hook it.
 local THEMES = {
   mono = { keyword = "#ffffff", string = "#a0a0a0", comment = "#5c5c5c", number = "#d0d0d0", plain = "#c4c4c4", heading = "#ffffff", hash = "#8a8a8a" },
   colour = { keyword = "#c792ea", string = "#c3e88d", comment = "#697098", number = "#f78c6c", plain = "#eeffff", heading = "#82aaff", hash = "#ffcb6b" },
@@ -44,6 +48,12 @@ end
 
 -- ------------------------------------------------------------------ cutting a line into pieces
 -- state: nil, or "comment" / "string" when the line starts inside a comment or string that began above
+-- HOW cut() WORKS: walks the line left to right, cutting it into (kind, text) pieces. `state` says whether the line
+-- STARTS inside a comment left open on an earlier line. At each position, in this order: inside a comment ->
+-- look for its end; a block comment opens -> comment; a line comment -> the rest is comment; a quote -> string
+-- up to the matching quote (a backslash skips the next letter); a name -> keyword if it's in the list; a digit
+-- not stuck to a name -> number. Everything else collects into "plain" pieces. Returns the pieces and the state
+-- for the next line (still inside a comment or not).
 local function cut(lang, s, state)
   local out, i, n = {}, 1, #s
   local function push(kind, a, b) if b >= a then out[#out + 1] = { kind, s:sub(a, b) } end end
@@ -99,6 +109,9 @@ end
 needle.colours.cut = cut
 
 -- the state each line starts in, remembered per document; worked out again from the first changed line only
+-- HOW state_at() WORKS: per document, remember the state at the start of each line, valid up to line `valid`.
+-- To know line l's state, continue cutting from the last valid line down to l. When a line changes, `valid` is
+-- moved back to it, so only lines from there on are worked out again (and only as far as needed).
 local memo = setmetatable({}, { __mode = "k" })
 local function state_at(doc, lang, l)
   local m = memo[doc]
@@ -120,6 +133,8 @@ needle.on("doc.changed", function(doc, ch)
 end)
 
 -- ------------------------------------------------------------------ drawing
+-- Drawing: no known language -> the usual way. Otherwise cut the line (knowing its starting state) and draw each
+-- piece in its kind's colour, one after another.
 needle.replace("page.draw_line", function(original, view, doc, l, x, y)
   local lang = lang_of(doc)
   if not lang then return original(view, doc, l, x, y) end

@@ -5,6 +5,10 @@
 --     the page and any open document (needle.main.doc), panels and overlays, marks and line looks, timers
 --   - no views drawn with nc.rect (draw a panel with needle.panel(name):draw(ops) instead), no nc, no glass,
 --     no hooks on every frame: those need Needle's own process (a Lua extension without a wall)
+-- HOW THIS FILE FITS: main.c runs this for `needle --host FILE` (with no window), inside the bridge's wall.
+-- needle_sdk.lua does the talking (lines over stdin/stdout, exactly like any program extension). This file only
+-- dresses that up as a `needle` table, so the same init.lua can run inside Needle or walled.
+-- Step 1: make the file's path absolute (it starts in its own folder), and note its folder.
 local file = ...
 local ext = require("needle_sdk")
 if file:sub(1, 1) ~= "/" then                          -- (it starts in its own folder)
@@ -13,6 +17,8 @@ end
 local dir = file:match("^(.*)/[^/]*$") or "."
 
 -- a document, read and changed through Needle (`doc` is its path; nil: the page shown)
+-- HOW A DOCUMENT WORKS HERE: it holds only its path (nil = the page shown). Reading doc.lines, doc.path, doc.l or
+-- doc.c asks Needle each time (so it is always fresh, but each read is a round trip). Its methods send calls.
 local Doc = {}
 local function doc_of(path)
   return setmetatable({ _path = path }, Doc)
@@ -34,6 +40,9 @@ function Doc:set_cursor(l, c, select) if select then local l0, c0 = ext.cursor()
 function Doc:selected_text() return ext.selection() end
 function Doc:save() ext.save(self._path); return true end
 
+-- THE needle TABLE: each entry passes the work to the SDK. Differences from the real one: `after` gets nil as the
+-- answer; in `replace`, calling original() means "do it the usual way" (it can't run here); `ask` waits for the
+-- answer. Anything not listed raises a clear error (the metatable below) instead of silently being nil.
 local STOP = ext.STOP
 needle = {
   STOP = STOP, walled = true,
@@ -70,6 +79,10 @@ setmetatable(needle, { __index = function(_, k)
         "see sdk/lua/host.lua for what is)", 2)
 end })
 
+-- api: the `...` table its init.lua receives, like extensions.lua's make_api. cleanup does nothing: when it is turned
+-- off, its whole process simply ends.
+-- Then: load the extension's file (a mistake -> exit 2), run it (an error -> exit 3, the bridge shows the message),
+-- and finally ext.run(): the SDK's loop that waits for Needle's lines and calls the hooks, forever.
 local api = {
   name = ext.name, dir = dir, data = ext.data,
   file = function(p) return dir .. "/" .. p end,

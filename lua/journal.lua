@@ -7,8 +7,12 @@
 --     where  "file:line" when known
 --   needle.journal.entries        newest last, at most 2000
 
+-- HOW THIS FILE FITS: the very first core file start.lua loads, because every other part writes here.
 local journal = { entries = {}, max = 2000, started = os.time() }
 
+-- HOW add() WORKS: make an entry (time, kind, who, text, where) -> add it at the end -> if over 2000, drop the
+-- oldest -> in tests with NEEDLE_VERBOSE set, also print errors -> ask for a redraw (the menu may show it).
+-- Returns the entry so the caller can add more to it (touch.guard adds .trace).
 function journal.add(kind, who, text, where)
   local e = { time = os.time(), kind = kind, who = who or "needle", text = tostring(text), where = where }
   local list = journal.entries
@@ -31,6 +35,8 @@ function journal.of(who)
 end
 
 -- "file.lua:12: oops" → "file.lua:12", "oops"   (Lua puts the place first in its error messages)
+-- The pattern takes the text up to the first ":number" (no new lines) as `where`, the rest as `text`.
+-- No place found -> where is nil and the whole message is the text.
 function journal.split_error(msg)
   msg = tostring(msg)
   local where, text = msg:match("^([^\n]-:%d+): (.*)$")

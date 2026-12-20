@@ -4,6 +4,8 @@
 --   has is listed here, that everything listed here exists, and that docs/REFERENCE.md is what this makes now.
 -- To add a function to Needle: add its line here too (the test says so if you forget).
 
+-- HOW THIS FILE FITS: a plain list of { "what you write", "what it does" } pairs, in sections. tools/reference.lua
+-- (run by `make reference`) turns it into docs/REFERENCE.md; tests/reference.lua checks the list matches Needle.
 local reference = {}
 
 reference.needle = {
@@ -161,6 +163,8 @@ reference.lines_to_program = {
   { "bye", "Needle is ending: end too." },
 }
 
+-- section(): one markdown table: a "## title" heading, then one row per pair. A "|" inside the text would break the
+-- table, so it is written as "\|".
 local function section(out, title, rows, prefix)
   out[#out + 1] = "## " .. title .. "\n"
   out[#out + 1] = "| | |\n|---|---|"
@@ -171,6 +175,11 @@ local function section(out, title, rows, prefix)
 end
 
 -- the whole reference, as markdown (what docs/REFERENCE.md holds)
+-- HOW markdown() WORKS: the title -> the needle table, the ext table, nc -> the touch points, read from Needle
+-- itself (only Needle's own and built-in extensions' points, not yours), sorted -> if the bridge is on: the lines a
+-- program can say (each written "args — what"), what Needle says to programs, and the bridge's calls ->
+-- the kinds of setting and the extension.txt fields (fixed text). Everything is joined with line breaks.
+-- Note: a reference.lines entry without " — " in it would stop this with an error.
 function reference.markdown()
   local out = { "# Needle reference",
     "",

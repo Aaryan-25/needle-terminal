@@ -2,6 +2,9 @@
 -- extension with an "<name>:open" command; with more than one, this asks which (Tab takes the first).
 local BROWSERS = { "litehtml", "netsurf" }                 -- (a new browser extension: add its name here)
 
+-- HOW IT WORKS: find which browser extensions are on (they have a "<name>:open" command). None -> say so. One ->
+-- run it. Several -> ask which (Tab suggests); the chosen one runs a moment later (needle.later 0), after the
+-- question has closed, so its own question can appear. The `when` function hides this command while asking.
 needle.command("browse", "Opens a web page in a browser panel (asks which browser, if there are several).", function()
   local have = {}
   for _, b in ipairs(BROWSERS) do if needle.commands.list[b .. ":open"] then have[#have + 1] = b end end

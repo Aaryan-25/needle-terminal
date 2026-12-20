@@ -16,6 +16,10 @@
 -- trick, but objects it's handed (the page, a document, needle.View) are Needle's real ones and can be changed.
 -- Code you don't trust at all belongs in a program extension inside a cage.
 
+-- HOW THIS FILE FITS: extensions.lua calls sandbox.world(rec) when loading a "power: limited" Lua extension, and
+-- runs its code with that world as its globals (instead of Needle's real ones). doc.lua, views.lua and
+-- commands.lua check sandbox.limited[owner] to refuse certain changes. clean() calls sandbox.forget().
+-- sandbox.limited: name -> the two folders that extension may use (its own folder and its data folder).
 local touch = require "touch"
 local journal = require "journal"
 local settings = require "settings"
@@ -23,6 +27,8 @@ local settings = require "settings"
 local sandbox = { limited = {} }                         -- limited[name] = the folders it may use
 
 -- the folder a path really is in (links and .. resolved), even for a file that doesn't exist yet
+-- real(): the true full path (links and ".." resolved). For a file that doesn't exist yet, resolve its folder
+-- and add the name back. nil if even the folder doesn't exist.
 local function real(path)
   local r = nc.real_path(path)
   if r then return r end
@@ -32,6 +38,8 @@ local function real(path)
   return rd and (rd .. "/" .. base) or nil
 end
 
+-- HOW inside() WORKS: not a limited extension -> always yes. Otherwise resolve the path, then it must be one of
+-- its folders or start with "folder/" (the "/" stops "/data/abc" from matching a folder called "/data/ab").
 function sandbox.inside(name, path)
   local dirs = sandbox.limited[name]
   if not dirs then return true end                      -- not limited
@@ -46,6 +54,8 @@ function sandbox.inside(name, path)
 end
 
 -- a limited extension saving a document somewhere outside its folders: refused (whoever's hook does the saving)
+-- These hooks check the CALLER (touch.caller: who asked for the save/open), not the hook's owner, so a limited
+-- extension can't get around them by asking someone else's code to do it.
 touch.before("doc.save", function(doc, path)
   local who = touch.caller
   if who and sandbox.limited[who] and not sandbox.inside(who, path or doc.path) then
@@ -55,6 +65,7 @@ end)
 
 -- a limited extension may watch and stop Needle's core points, not replace them (a save that silently does
 -- nothing, every key swallowed …)
+-- A limited extension may add before/after/on hooks anywhere, but may not REPLACE Needle's core points.
 table.insert(touch.may_hook, function(owner, point, how)
   if sandbox.limited[owner] and how == "replace" and touch.CORE[point] then
     return owner .. " has power: limited, so it can't replace " .. point .. " (before and after hooks are fine)"
@@ -72,6 +83,9 @@ for _, point in ipairs { "doc.open", "open" } do
 end
 
 -- a table that can be read but not changed (needle, nc and friends, as a limited extension sees them)
+-- HOW read_only() WORKS: gives back an empty "proxy" table that pretends to be `t`. Reading a key: `extra` (safe
+-- replacements) first, then refuse anything in `deny`, else the real value. Writing any key: an error.
+-- __metatable = false hides the proxy's metatable, so it can't be taken off.
 local function read_only(t, deny, extra, label)
   local seen = setmetatable({}, { __mode = "k" })
   local proxy = setmetatable({}, {
@@ -87,6 +101,7 @@ local function read_only(t, deny, extra, label)
   return proxy
 end
 
+-- copy(): a shallow copy of a table, minus some keys (so changing env.math can't change Needle's math).
 local function copy(t, leave_out)
   local c = {}
   for k, v in pairs(t) do if not (leave_out and leave_out[k]) then c[k] = v end end
@@ -94,6 +109,15 @@ local function copy(t, leave_out)
 end
 
 -- the world a limited extension's code runs in
+-- HOW world() WORKS: builds the table that will be the extension's globals:
+-- 1. note its folders (its own and ~/.config/needle/data/NAME, which is made).
+-- 2. copy only harmless basic functions (no debug, no require, no os.execute, no io.popen).
+-- 3. setmetatable/getmetatable/rawset only on tables whose metatable IT made (Needle's classes are off limits).
+-- 4. copies of math/table/utf8/coroutine/string (string without dump); load only text, into this world.
+-- 5. file functions (io.open, io.lines, os.remove, os.rename, loadfile, dofile) only inside its folders.
+-- 6. nc: read-only; no running programs, no sleep, no frames, no glass, no raw watches; file functions fenced.
+-- 7. needle: read-only; the parts that control other extensions are denied; set only its own settings;
+--    key only keys no one else uses; run only its own or Needle's commands; open/watch only inside its folders.
 function sandbox.world(rec)
   local name = rec.name
   local data = nc.config_dir .. "/data/" .. name

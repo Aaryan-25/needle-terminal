@@ -19,11 +19,17 @@
 --   load_ms, problems (mistakes in extension.txt), runtime_errors (errors after it loaded), last_error
 -- Turning one off removes every hook, command, key, overlay and program it made; nothing is left behind.
 
+-- HOW THIS FILE FITS: start.lua requires it last and calls ext.load_all() once. The extension manager (Ctrl+E,
+-- extensions/manager) calls turn_on / turn_off / reload. The bridge extension calls give_kind("program", ...).
+-- Everything an extension makes is tagged with its name (its "owner"), which is how ext.clean can remove it all.
 local touch = require "touch"
 local journal = require "journal"
 local settings = require "settings"
 local commands = require "commands"
 
+-- ext.list = every extension found (sorted by name); ext.by_name = the same, looked up by name;
+-- ext.kinds = who starts which non-Lua kind. places: built-in first, then yours, so yours can replace one.
+-- off_file: the names you turned off (kept between runs). FIELDS: the field names extension.txt may use.
 local ext = { list = {}, by_name = {}, kinds = {} }
 ext.places = {
   { dir = nc.data_dir .. "/extensions", origin = "comes with Needle" },
@@ -36,6 +42,7 @@ local FIELDS = { name = true, about = true, kind = true, run = true, needs = tru
 local RESERVED = { needle = true }
 
 -- "1.2" → 1.002 (to compare versions)
+-- "1.2" -> 1.002: the part after the dot is divided by 1000, so 1.10 (1.010) is newer than 1.9 (1.009).
 local function version_number(v)
   local a, b = tostring(v):match("^%s*(%d+)%.?(%d*)")
   return a and (tonumber(a) + (tonumber(b) or 0) / 1000) or nil
@@ -43,6 +50,16 @@ end
 
 -- ------------------------------------------------------------------ extension.txt
 -- read_about(folder) → about (a table). Mistakes don't stop it: they go into about.problems, with their line.
+-- HOW read_about() WORKS: reads extension.txt line by line. Blank lines and "# ..." lines are skipped.
+-- Each line must be "field: value". Then, per field:
+-- - x_something: kept as is (the extension's own data).
+-- - unknown field: noted as a problem (with a "did you mean" hint), ignored.
+-- - setting: split "name = default | kind | about" on "|" (2 or 3 parts); the default is checked against the kind.
+-- - needs: split on commas/spaces into a list.
+-- - anything else: stored.
+-- After reading, it fills in and checks (each failure becomes a problem; "fatal" ones stop it loading):
+-- the kind (a run that isn't .lua means "program"), that the code file exists, the name's letters, not "needle",
+-- the oldest Needle version it needs, network / reads / wall / power values.
 function ext.read_about(dir, folder_name)
   local a = { name = folder_name, needs = {}, problems = {}, kind = nil, power = "normal" }
   local f = io.open(dir .. "/extension.txt", "r")
@@ -124,6 +141,7 @@ function ext.read_about(dir, folder_name)
   a.reads = a.reads or "own"
   -- wall: yes on a Lua extension: it runs in its own walled process (needle --host, through the bridge),
   -- with a `needle` shaped like the real one (sdk/lua/host.lua says what it has). Code you don't trust can be Lua too.
+  -- wall: yes on a Lua extension turns it into a "program": `needle --host FILE` (see main.c) in a wall.
   if a.wall == "yes" and (a.kind or "lua") == "lua" then
     a.walled_lua = true
     a.kind = "program"
@@ -147,6 +165,8 @@ function ext.read_about(dir, folder_name)
 end
 
 -- ------------------------------------------------------------------ on / off, remembered between runs
+-- read_off(): the set of names in extensions-off.txt (first word of each line, "#" lines skipped).
+-- write_off(): writes that set back, sorted, one name per line.
 local function read_off()
   local off = {}
   local f = io.open(off_file, "r")
@@ -166,6 +186,7 @@ local function write_off(off)
 end
 
 -- the program that is Needle (for needle --host): the one running now, wherever it was installed
+-- /proc/self/exe is Linux's name for "the program running right now", so --host uses the same needle.
 function ext.needle_binary() return nc.real_path("/proc/self/exe") or (nc.data_dir .. "/needle") end
 
 -- ------------------------------------------------------------------ what you allowed
@@ -174,6 +195,7 @@ function ext.needle_binary() return nc.real_path("/proc/self/exe") or (nc.data_d
 -- allowed is kept in allowed.txt; if its extension.txt later asks for more (it changed it itself, say), it
 -- stops and waits for you again.
 local allowed_file = nc.config_dir .. "/allowed.txt"
+-- asks(): the list (as text) of extra powers this extension wants. Built-in ones only "ask" for wall: no.
 function ext.asks(rec)
   local out = {}
   if rec.no_wall then out[#out + 1] = "wall: no" end   -- (no wall at all: asked even of the ones that come with Needle)
@@ -183,6 +205,7 @@ function ext.asks(rec)
   if rec.reads == "home" or rec.reads == "everything" then out[#out + 1] = "reads: " .. rec.reads end
   return table.concat(out, ", ")
 end
+-- read_allowed(): allowed.txt lines are "name<TAB>what was allowed". ext.allow(): adds/updates this one, rewrites the file.
 local function read_allowed()
   local a = {}
   local f = io.open(allowed_file, "r")
@@ -199,6 +222,8 @@ function ext.allow(rec)
   for n, what in pairs(a) do if what ~= "" then f:write(n, "\t", what, "\n") end end
   f:close()
 end
+-- allowed(): asks for nothing extra -> yes. Never allowed -> no. Otherwise every power it asks for NOW must be
+-- in what was allowed BEFORE (each looked up as ", power," inside ", had,"), else -> no (it asks again).
 local function allowed(rec)
   local asks = ext.asks(rec)
   if asks == "" then return true end
@@ -212,6 +237,7 @@ local function allowed(rec)
 end
 
 -- the settings written in its extension.txt: known (and changeable) even while it's off
+-- Its settings are made known even before (or without) loading it, named "extension.setting".
 function ext.declare_settings(rec)
   for _, d in ipairs(rec.settings or {}) do
     settings.define(rec.name .. "." .. d.name, d.default, d.about, d.kind, rec.name, true)
@@ -219,6 +245,9 @@ function ext.declare_settings(rec)
 end
 
 -- ------------------------------------------------------------------ finding them
+-- HOW find() WORKS: start empty; for each place (built-in, then yours), every folder is an extension: read its
+-- extension.txt, give it a fresh record (status "off"). If the name is already known (a built-in one), the
+-- new one (yours) replaces it in the list. Finally sort the list by name.
 function ext.find()
   ext.list, ext.by_name = {}, {}
   for _, place in ipairs(ext.places) do
@@ -244,6 +273,7 @@ function ext.find()
 end
 
 -- look for extension folders that appeared since start (a new one you just made); returns their names
+-- Like find(), but only adds folders that aren't known yet (by folder or by name); returns the new names.
 function ext.find_new()
   local found = {}
   for _, place in ipairs(ext.places) do
@@ -269,6 +299,7 @@ function ext.find_new()
 end
 
 -- every extension that needs this one
+-- Every extension whose `needs` names this one.
 function ext.needed_by(name)
   local out = {}
   for _, r in ipairs(ext.list) do
@@ -279,6 +310,8 @@ end
 
 -- ------------------------------------------------------------------ what an extension's code is given
 -- The extension's code runs with everything (needle, nc, require …). It also gets its own little table as `...`:
+-- The table an extension's code receives as `...`: its name and folder, its own settings (names prefixed
+-- with the extension's name), cleanup(fn) to run when it's turned off, say() and log().
 local function make_api(rec)
   local api = { name = rec.name, dir = rec.dir, record = rec }
   function api.file(rel) return rec.dir .. "/" .. rel end
@@ -293,6 +326,11 @@ end
 
 -- ------------------------------------------------------------------ loading and unloading one
 -- take away everything it made (its hooks, commands, keys, overlays, program)
+-- HOW clean() WORKS, in this order: run its cleanup functions (newest first) -> remove its hooks and touch
+-- points -> its commands and keys (anything it replaced comes back) -> its views -> its timers/watches/glass ->
+-- its sandbox -> ask its kind's giver to stop it (e.g. the bridge stops its program) -> tell everyone
+-- "extension.off" -> if it gave a kind, that kind disappears and every extension of that kind goes to "waiting".
+-- Never runs for "needle" itself.
 function ext.clean(rec)
   if RESERVED[rec.name] then return end                  -- never: that would take away Needle's own things
   for i = #rec.cleanups, 1, -1 do touch.guard(rec.name, rec.cleanups[i]) end
@@ -321,12 +359,22 @@ function ext.clean(rec)
   nc.redraw()
 end
 
+-- fail(): mark it failed with the reason and where, and take away anything it made before failing.
 local function fail(rec, text, where, trace)
   rec.status, rec.why, rec.error, rec.where, rec.trace = "failed", text, text, where, trace
   ext.clean(rec)
 end
 
 local load_one
+-- HOW load_one() WORKS, in this order (the first "no" stops it):
+-- 1. not allowed yet -> "off", with what it asks for.
+-- 2. a fatal problem in extension.txt -> "failed".
+-- 3. something it needs isn't installed or isn't on -> "waiting".
+-- 4. Lua kind: load the file (in a sandbox world if power: limited); a writing mistake -> "failed";
+--    run it with its api, guarded; an error while running -> "failed" with the traceback.
+--    Other kind: no giver for that kind yet -> "waiting"; else the giver's start(rec) must say true.
+-- 5. "on": note how long it took, tell everyone "extension.loaded", and if it gives a kind, start
+--    whatever was waiting for that kind.
 function load_one(rec)
   rec.status, rec.error, rec.where, rec.trace, rec.why = "loading", nil, nil, nil, nil
   local ok_to, asks = allowed(rec)
@@ -401,6 +449,8 @@ end
 
 -- give_kind(name, {start = fn(rec) → true | false, why;  stop = fn(rec);  about = "…"}): extensions of that kind
 -- are started by start (and stopped by stop). Only one giver per kind.
+-- Registers who starts extensions of a kind. Refuses "lua" and a kind already given by someone else.
+-- touch.owner = the extension whose code is running right now (so the giver is known without asking).
 function ext.give_kind(name, how)
   assert(type(name) == "string" and name ~= "lua", "give_kind: a kind needs a name (and lua is Needle's own)")
   assert(type(how) == "table" and type(how.start) == "function", "give_kind: needs {start = function(rec) … end}")
@@ -410,6 +460,9 @@ function ext.give_kind(name, how)
 end
 
 -- load in an order where everything an extension needs comes before it
+-- HOW in_order() WORKS: a depth-first walk. Before adding an extension, first visit what it needs, so needs come
+-- first. `visiting` marks the ones on the current path: meeting one again means a circle (a needs b needs a),
+-- and every extension in the circle gets a fatal problem naming the circle.
 local function in_order()
   local done, out, visiting, stack = {}, {}, {}, {}
   local function visit(rec)
@@ -441,6 +494,7 @@ local function in_order()
 end
 
 -- ------------------------------------------------------------------ for everyone
+-- Find all, then load in needs-first order: with --safe nothing loads; ones you turned off stay off.
 function ext.load_all()
   ext.find()
   local off = read_off()
@@ -457,6 +511,8 @@ function ext.load_all()
 end
 
 -- load again whatever was waiting for this one
+-- wake_waiting(): after `name` came on, try again whatever needed it (and, if those come on, what needs them).
+-- stop_needing(): after `name` went off, put whatever needs it (and what needs those) to "waiting".
 local function wake_waiting(name)
   for _, r in ipairs(ext.needed_by(name)) do
     if r.status == "waiting" then load_one(r); if r.status == "on" then wake_waiting(r.name) end end
@@ -474,6 +530,7 @@ local function stop_needing(name)
   end
 end
 
+-- Remember it as off (for next start), take away everything it made, and put its dependants to sleep.
 function ext.turn_off(name)
   local rec = ext.by_name[name]
   if not rec then return false end
@@ -486,6 +543,8 @@ function ext.turn_off(name)
 end
 
 -- turn_on(name [, allow]): allow = you said so (the manager), so what it asks for is allowed too
+-- If allow: remember that you allowed its extra powers. Remove it from the off list, load it, and if it came on,
+-- wake whatever was waiting for it. Returns true if it is on.
 function ext.turn_on(name, allow)
   local rec = ext.by_name[name]
   if not rec then return false end
@@ -497,6 +556,9 @@ function ext.turn_on(name, allow)
 end
 
 -- read its extension.txt and code again, and load it again (and whatever needs it)
+-- HOW reload() WORKS: clean it away -> read extension.txt again and copy the new values onto the same record
+-- (so the menu keeps pointing at it) -> settings again -> reset error counts -> its dependants wait ->
+-- load it -> if on, wake its dependants.
 function ext.reload(name)
   local rec = ext.by_name[name]
   if not rec then return false end
@@ -514,6 +576,7 @@ function ext.reload(name)
 end
 
 -- an extension's code failed after it loaded (in a hook, a command, drawing …)
+-- Errors after loading don't turn an extension off; they are counted and the last one kept for the manager.
 touch.on_error = function(owner, text, where)
   local rec = ext.by_name[owner]
   if rec and rec.status == "on" then rec.runtime_errors = rec.runtime_errors + 1; rec.last_error = { text = text, where = where, time = os.time() } end
@@ -524,6 +587,7 @@ touch.signal("extension.loaded", "An extension finished loading.", { args = "its
 touch.signal("extension.off", "An extension was turned off, failed or is reloading: everything it made is being taken away.", { args = "its record" })
 
 -- ------------------------------------------------------------------ the report (needle --check)
+-- For needle --check: one line per extension (status, name, kind, where from), plus why and any notes.
 function ext.report()
   local lines, failed = {}, 0
   for _, r in ipairs(ext.list) do

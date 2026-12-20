@@ -20,6 +20,11 @@
 -- Ownership: every hook remembers which extension made it (touch.owner while that extension runs), so the
 -- extension menu can list who touches what, and turning an extension off removes all its hooks.
 
+-- HOW THIS FILE FITS: start.lua copies these functions into `needle` (needle.before, needle.call ...).
+-- Every other core file defines its actions/signals here, and extensions.lua uses unhook_owner / forget_owner
+-- to take an extension's things away. Errors go to journal.lua.
+-- touch.points: every touch point by name. touch.owner: who is running code right now ("needle" or an extension).
+-- STOP: a unique empty table; a hook returns it to mean "stop here". It can't be confused with any real answer.
 local journal = require "journal"
 
 local touch = { points = {}, owner = "needle" }
@@ -27,6 +32,8 @@ local STOP = setmetatable({}, { __tostring = function() return "needle.STOP" end
 touch.STOP = STOP
 
 -- ------------------------------------------------------------------ defining points
+-- point(): get a touch point by name, making an empty "not defined yet" one if nobody defined it yet.
+-- That lets an extension hook a point of another extension that loads later.
 local function point(name)
   local p = touch.points[name]
   if not p then
@@ -38,6 +45,8 @@ local function point(name)
 end
 
 -- touch.action(name, about, default_fn, {args = "…", answer = "…"})
+-- action(): (re)defines a point as an action with its default function. Hooks already on it are kept.
+-- signal(): (re)defines a point as a signal (news only, no default).
 function touch.action(name, about, default, info)
   local p = point(name)
   p.kind, p.about, p.default, p.owner = "action", about, default, touch.owner
@@ -56,6 +65,8 @@ end
 -- ------------------------------------------------------------------ running someone's code safely
 -- An extension's code may run for at most touch.limit seconds at a time (an endless loop is stopped with an
 -- error, instead of freezing Needle). The clock is checked every 100 000 Lua steps, so it costs nothing.
+-- HOW THE WATCHDOG WORKS: while an extension's code runs, Lua calls watchdog() every 100 000 steps;
+-- if the deadline has passed, it raises an error, which stops that code like any other error.
 touch.limit = 2
 local deadline = nil
 local function watchdog()
@@ -66,6 +77,11 @@ local function watchdog()
 end
 
 -- touch.guard(owner, fn, …) → true, answers…   or false, error   (the error is already in the journal)
+-- HOW guard() WORKS: remember who was running, and make `owner` the runner -> only the OUTERMOST guarded call
+-- of an extension starts the clock (nested calls share it; Needle's own code is never timed) -> run fn with
+-- xpcall (errors don't escape; debug.traceback adds the call list) -> stop the clock -> put the old owner back
+-- -> on error: write it in the journal (who, file:line, text, trace) and tell extensions.lua (on_error).
+-- Returns exactly what xpcall returned: true + answers, or false + the error.
 function touch.guard(owner, fn, ...)
   local before = touch.owner
   touch.owner = owner
@@ -84,6 +100,7 @@ function touch.guard(owner, fn, ...)
   return table.unpack(r, 1, r.n)
 end
 
+-- run_hook(): runs one hook guarded, counting its calls and failures (shown in the extension manager).
 local function run_hook(h, ...)
   h.calls = h.calls + 1
   local r = table.pack(touch.guard(h.owner, h.fn, ...))
@@ -94,6 +111,10 @@ end
 -- ------------------------------------------------------------------ hooking
 -- Some extensions may not take over Needle's own core (a limited Lua extension, a program without power: full):
 -- touch.may_hook[i](owner, point, how) → nil, or why not. The sandbox and the bridge add one each.
+-- may_hook: a list of checks (added by the sandbox and the bridge). Each can refuse a hook by giving a reason.
+-- CORE: the points that limited extensions may not take over, because doing so could break Needle or lie to you.
+-- HOW add() WORKS: check the point name is text and fn a function -> ask every may_hook check (any reason = error)
+-- -> add {fn, owner, how} at the end of that point's list for this kind of hook -> return it (for unhook).
 touch.may_hook = {}
 touch.CORE = { ["doc.save"] = true, ["doc.open"] = true, key = true, command = true, text = true, quit = true,
                draw = true, layout = true, open = true }   -- replacing these could make Needle useless or lie
@@ -115,6 +136,7 @@ function touch.replace(name, fn) return add(name, "replace", fn) end
 function touch.on(name, fn) return add(name, "on", fn) end
 
 -- remove one hook (what before/after/replace/on returned)
+-- Removes one hook from its point's list. true if it was found.
 function touch.unhook(h)
   local list = touch.points[h.point] and touch.points[h.point][h.how]
   for i, x in ipairs(list or {}) do if x == h then table.remove(list, i) return true end end
@@ -122,6 +144,7 @@ function touch.unhook(h)
 end
 
 -- remove everything an extension hooked (when it's turned off or reloaded)
+-- Removes every hook of one owner, from every point. Walks each list backwards so removing doesn't skip any.
 function touch.unhook_owner(owner)
   for _, p in pairs(touch.points) do
     for _, how in ipairs { "before", "after", "replace", "on" } do
@@ -132,6 +155,8 @@ function touch.unhook_owner(owner)
 end
 
 -- an extension is off: the points it made stop doing its things (they wait for it, "not defined yet")
+-- The points an extension DEFINED go back to "not defined yet" (no default), so its code stops running,
+-- but hooks other extensions put on them stay, ready for when it comes back.
 function touch.forget_owner(owner)
   for _, p in pairs(touch.points) do
     if p.owner == owner and (p.kind == "action" or p.kind == "signal") then
@@ -142,6 +167,7 @@ function touch.forget_owner(owner)
 end
 
 -- every hook an extension has, for the menu: { {point=, how=, calls=, fails=}, … }
+-- Every hook one owner has, sorted by point name (for the manager's list).
 function touch.hooks_of(owner)
   local out = {}
   for _, p in pairs(touch.points) do
@@ -155,6 +181,10 @@ end
 
 -- ------------------------------------------------------------------ doing it
 -- the replace chain: the newest replacement is outermost; its `original` is the one under it, down to the default
+-- HOW chain() WORKS: replacements stack up. chain(p, 0) is the default; chain(p, i) wraps replacement i around
+-- chain(p, i - 1), handing it as `original`. So the newest replacement runs first and decides whether to call
+-- the older ones. If a replacement errors before calling original, the one under it runs instead;
+-- if it errors after calling original, nothing is answered (the work was already done once).
 local function chain(p, i)
   if i == 0 then
     return p.default or function() end
@@ -171,6 +201,7 @@ local function chain(p, i)
 end
 
 -- touch.call(name, …): do an action, with every hook
+-- call(): runs an action with all its hooks. touch.caller remembers who asked for it while it runs.
 function touch.call(name, ...)
   local p = point(name)
   p.calls = p.calls + 1
@@ -181,6 +212,13 @@ function touch.call(name, ...)
   return table.unpack(results, 1, results.n)
 end
 
+-- HOW call_inner() WORKS, in this order:
+-- 1. each `before` hook, oldest first; if one returns STOP, stop: what came after STOP is the answer, and
+--    no replace/after/on runs.
+-- 2. the replace chain (or the default), giving the answer.
+-- 3. each `after` hook gets the first answer plus the same arguments.
+-- 4. each `on` listener gets the arguments (news).
+-- 5. return the answer.
 function touch.call_inner(p, ...)
   for _, h in ipairs(p.before) do
     local r = run_hook(h, ...)
@@ -193,6 +231,7 @@ function touch.call_inner(p, ...)
 end
 
 -- touch.emit(name, …): send a signal to everyone listening; a listener returning needle.STOP ends it there
+-- emit(): a signal goes to each listener, oldest first; a listener returning STOP ends it (emit then says true).
 function touch.emit(name, ...)
   local p = point(name)
   p.calls = p.calls + 1
@@ -204,6 +243,7 @@ function touch.emit(name, ...)
 end
 
 -- every point's name, sorted
+-- Every point's name in A-Z order (for the reference and the manager).
 function touch.names()
   local out = {}
   for n in pairs(touch.points) do out[#out + 1] = n end

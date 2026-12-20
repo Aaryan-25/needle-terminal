@@ -21,6 +21,9 @@
 
 local ext = ...
 
+-- HOW THIS FILE FITS: other extensions (live, media, map, files ...) call needle.panels.add{...}. All panels live in
+-- ONE docked view (the "area") on the right; it shows the active panel's view under a row of tabs.
+-- panels.list: every panel, in order. active: the one shown. minimised: only a thin strip is shown.
 local panels = { list = {}, active = nil, minimised = false }
 needle.panels = panels
 needle.signal("panels.opened", "A panel was added.", { args = "panel" })
@@ -35,6 +38,9 @@ local area = Area:new()
 local dock
 
 local dragging_width                                      -- while the edge is dragged (saved once, when let go)
+-- width(): the area's width: while dragging, the dragged width; else the panels.width setting. Never under 120 px,
+-- and always leaving 160 px for the page.
+-- place(): no panels -> undock the area; otherwise dock it (or just change its size): the strip width if minimised.
 local function width()
   local w = nc.size()
   return math.max(120, math.min(dragging_width or tonumber(ext.get("width")) or 440, w - 160))
@@ -51,6 +57,9 @@ end
 
 local function header_h() return needle.look.font:height() + 10 end
 
+-- HOW Area:draw() WORKS: background and the left edge line. Minimised: just an arrow and how many panels. Otherwise the
+-- header: one tab per panel (stopping when there's no room before the buttons), the active one highlighted; the
+-- places of the tabs are remembered (spots) for clicks; then the _ and x buttons; then the active panel's view below.
 function Area:draw(x, y, w, h)
   local font, look = needle.look.font, needle.look
   nc.rect(x, y, w, h, look.background)
@@ -82,12 +91,17 @@ function Area:draw(x, y, w, h)
   if p then needle.views.draw_view(p.view, x + 1, y + hh, w - 1, h - hh) end
 end
 
+-- in_panels(): is this view the area or one of the panels' views?
 local function in_panels(v)
   if v == area then return true end
   for _, p in ipairs(panels.list) do if p.view == v then return true end end
   return false
 end
 
+-- HOW Area:mouse() WORKS: on a press: the area itself never keeps the keyboard (pass it to the panel or the page);
+-- a press on the left edge starts resizing; on the strip, it opens again; in the header: x closes, _ minimises, a tab
+-- shows that panel. While resizing, moving changes the width, letting go saves it as the setting.
+-- Anything else below the header goes to the active panel's own view (as its owner, guarded).
 function Area:mouse(kind, mx, my, button, clicks)
   if kind == "down" then
     if needle.focus == area then                         -- (the area itself never keeps the keyboard)
@@ -134,6 +148,10 @@ function Area:text(t)
 end
 
 -- ------------------------------------------------------------------ for other extensions
+-- add(): a panel needs a view; its title defaults to the view's name; it belongs to the extension adding it. It becomes
+-- the active one and the area opens. show(): make one active (and un-minimise). remove(): take it out, pick a
+-- neighbour as active, give the keyboard back to the page if needed, run its on_close, and tell everyone.
+-- minimise(): strip or full; when minimising, the keyboard goes back to the page.
 function panels.add(p)
   assert(type(p) == "table" and type(p.view) == "table", "needle.panels.add{ title =, view = }")
   p.title = p.title or p.view.name or "panel"
@@ -172,6 +190,8 @@ function panels.minimise(yes)
 end
 
 -- a file on a second page, in a panel (the same document if it's open already)
+-- open_beside(): use the document if it's already open, else open it (and add it to needle.docs so quitting asks about
+-- it). Then show it on a second DocView inside a new panel, with the keyboard.
 function panels.open_beside(path)
   local doc
   for _, d in ipairs(needle.docs) do if d.path == path then doc = d end end
@@ -188,6 +208,7 @@ function panels.open_beside(path)
 end
 
 -- an extension that's turned off takes its panels with it
+-- When an extension goes off, its panels go too. After "Save as", a page's tab takes the new file name.
 needle.on("extension.off", function(rec)
   for i = #panels.list, 1, -1 do if panels.list[i].owner == rec.name then panels.remove(panels.list[i]) end end
 end)
@@ -198,6 +219,8 @@ needle.after("doc.save", function(ok, doc)
 end)
 
 -- ------------------------------------------------------------------ commands and keys
+-- free(): nothing asked and no menu open. some(): that, plus at least one panel exists.
+-- step(): the next/previous panel, wrapping around.
 local function free() return not needle.line.asking and not needle.views.top() end
 local function some() return free() and #panels.list > 0 end
 

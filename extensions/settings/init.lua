@@ -8,6 +8,9 @@
 -- Turning extensions on and off, installing and removing them is the manager's job (Ctrl+Shift+X).
 -- Everything here comes from needle.settings and needle.extensions: no other extension is needed.
 
+-- HOW THIS FILE FITS: one overlay view reading lua/settings.lua (needle.settings) and lua/extensions.lua
+-- (needle.extensions). view.side: 1 = the list on the left, 2 = the tab on the right. view.left: the chosen extension
+-- row; view.right: the chosen setting; view.tab: 1 INFO, 2 SETTINGS; view.find: what you typed to search.
 local ext = ...
 local E, S = needle.extensions, needle.settings
 
@@ -19,6 +22,10 @@ view.side, view.left, view.right, view.tab, view.info_top, view.find = 1, 1, 1, 
 local TABS = { "INFO", "SETTINGS" }
 local STATUS = { on = "on", off = "off", failed = "FAILED", waiting = "waiting", stopped = "stopped" }
 
+-- groups(): "Needle" first, then every extension. chosen_group(): the chosen one (kept inside the list).
+-- found(): typing searches settings of EVERY extension at once (by name or description), A-Z.
+-- chosen_setting(): the chosen setting in the list shown (search results, or the chosen extension's settings).
+-- show(): a value as words (true/false as on/off, "" as (empty)).
 local function groups()                                  -- "Needle", then every extension
   local out = { { name = "Needle", owner = "needle" } }
   for _, r in ipairs(E.list) do out[#out + 1] = { name = r.name, owner = r.name, rec = r } end
@@ -50,6 +57,9 @@ end
 
 -- ------------------------------------------------------------------ what INFO says
 -- a list of { text, style } lines: style is "head", "text", "dim" or "bad"
+-- HOW info() WORKS: the INFO tab's lines. For "Needle": what it is, where its files are. For an extension: name and
+-- status, about, why it isn't on (and its extension.txt mistakes), its commands with keys, what it needs and who needs it,
+-- what it hooks, what it is (kind, power, version), its wall (red if it has none), and its folder.
 local function info(g)
   local d = {}
   local function add(text, style, right) d[#d + 1] = { text = text, style = style or "text", right = right } end
@@ -120,6 +130,8 @@ local function info(g)
 end
 
 -- ------------------------------------------------------------------ drawing
+-- wrap(): text cut into lines that fit. layout(): the shared sizes (line height, top, bottom, left width, right side),
+-- used by both drawing and the mouse so a click lands on what was drawn.
 local function wrap(font, text, width)
   local out, line = {}, ""
   for word in tostring(text):gmatch("%S+") do
@@ -235,6 +247,8 @@ function V:draw(x, y, w, h)
   font:text(hint, x + 16, bottom + 12, look.dim)
 end
 
+-- Clicks: on the left, choose an extension; on the tab names, switch tab; on a setting row (positions kept by draw in
+-- setting_rows), choose it, and a double click changes it. Typed letters search; the wheel scrolls INFO.
 function V:mouse(kind, mx, my, button, clicks)
   if kind == "wheel" then return end
   if kind ~= "down" then return end
@@ -272,6 +286,8 @@ function V:wheel(_, dy)
 end
 
 -- ------------------------------------------------------------------ changing one
+-- ask(): asks for a new value on the bottom line; if settings.lua refuses it, say why and ask again with what you typed.
+-- HOW change() WORKS: on/off -> flip it at once; a list of choices -> the next choice (going round); anything else -> ask.
 local function ask(s, start)
   needle.ask { label = s.name .. " (" .. s.kind.text .. ") = ", text = start, done = function(answer)
     local ok, why = S.set(s.name, answer)
@@ -292,6 +308,8 @@ local function change(s)
 end
 
 -- ------------------------------------------------------------------ keys
+-- The settings keys only work while this is the top overlay. Enter on the left or on INFO moves to the SETTINGS tab;
+-- on a setting, changes it. Delete puts a setting back to its default (set to nil).
 local function open() return needle.views.top() == view and not needle.line.asking end
 local function vcmd(name, about, keys, fn)
   needle.command("settings:" .. name, about, function() fn(); nc.redraw() end, open)
@@ -330,6 +348,7 @@ vcmd("default", "Puts the chosen setting back to its default.", "delete", functi
 end)
 
 -- settings [extension name [info]]: opens it, on that extension if one is named (on its INFO tab with "info")
+-- "settings [name [info]]": other extensions (the manager) open it straight on one extension, on a tab.
 needle.command("settings", "Opens settings (on an extension, if you name one).", function(name, tab)
   E.find_new()
   view.side, view.info_top, view.find = 1, 0, ""

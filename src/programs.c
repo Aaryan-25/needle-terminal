@@ -5,6 +5,8 @@
  * slow or stuck program can never freeze Needle.
  * The bridge (lua/bridge.lua) and any extension that runs a program use this, through nc.run().
  */
+// HOW THIS FILE FITS: door.c's nc.run() calls program_start, then Lua reads/writes through the other
+// functions every tick. main.c asks programs_running() so it ticks faster while any program is running.
 #define _GNU_SOURCE                                           /* for execvpe */
 #include "needle.h"
 #include <errno.h>
@@ -25,16 +27,27 @@ struct Program {
     int code;                   /* its exit code once done (128+N when killed by signal N) */
 };
 
+// How many started programs haven't ended yet (counted up in program_start, down when one is collected).
 static int running;
 
+// nonblocking(): reads and writes on this pipe return at once instead of waiting; FD_CLOEXEC = the pipe is
+// not passed on to other programs Needle starts later. close_pair(): closes both ends of a pipe if open.
 static void nonblocking(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); fcntl(fd, F_SETFD, FD_CLOEXEC); }
 static void close_pair(int p[2]) { if (p[0] >= 0) close(p[0]); if (p[1] >= 0) close(p[1]); }
 
 /* after fork only "async-signal-safe" calls are allowed (Needle has threads): no printf, no malloc */
+// Prints a complaint from inside the new program (before it really starts), using only write(), which is safe there.
 static void child_says(const char *a, const char *b) {
     if (write(2, a, strlen(a)) < 0 || write(2, b, strlen(b)) < 0 || write(2, "\n", 1) < 0) {}
 }
 
+// HOW program_start() WORKS, in order:
+// 1. make three pipes (input, output, errors). If any fails: close them all and report why.
+// 2. build the environment: every variable Needle has, except those `env` replaces, then the `env` ones.
+// 3. block all signals, fork (make a copy of Needle), then unblock in the parent.
+// 4. in the copy (pid == 0): connect the pipes to 0/1/2, give it its own process group, put signals back to
+//    normal, go into `cwd`, then become the program (execvpe). If it can't: exit 126 (folder) or 127 (program).
+// 5. in Needle: keep our ends of the pipes, make them non-blocking, count it as running, return it.
 Program *program_start(const char *const argv[], const char *cwd, const char *const env[], char *err, int errlen) {
     int pin[2] = { -1, -1 }, pout[2] = { -1, -1 }, perr[2] = { -1, -1 };
     if (pipe(pin) || pipe(pout) || pipe(perr)) {
@@ -48,6 +61,8 @@ Program *program_start(const char *const argv[], const char *cwd, const char *co
     while (env && env[extra]) extra++;
     char **envp = calloc(n + extra + 1, sizeof *envp);
     int k = 0;
+    // For each existing variable: if an extra one has the same name (compared up to and including "="),
+    // leave the old one out, because the extra one wins.
     for (int i = 0; i < n; i++) {
         bool replaced = false;
         for (int j = 0; j < extra; j++) {
@@ -93,6 +108,8 @@ Program *program_start(const char *const argv[], const char *cwd, const char *co
 }
 
 /* → bytes taken (0 when its pipe is full right now), -1 when it stopped listening */
+// If its input is already closed: -1. Otherwise write what fits: bytes written; 0 if the pipe is full right
+// now (try later); any other error means it stopped listening, so close our end and return -1.
 int program_write(Program *p, const char *data, int len) {
     if (p->in < 0) return -1;
     int n = (int) write(p->in, data, len);
@@ -102,6 +119,8 @@ int program_write(Program *p, const char *data, int len) {
     return -1;
 }
 
+// Reads from its output (or its errors if err_stream). Got bytes: return how many. Nothing yet: 0.
+// End of file (0 bytes) or an error: the program closed its end, so close ours and return -1.
 int program_read(Program *p, bool err_stream, char *buf, int len) {
     int *fd = err_stream ? &p->err : &p->out;
     if (*fd < 0) return -1;
@@ -112,6 +131,8 @@ int program_read(Program *p, bool err_stream, char *buf, int len) {
     return -1;
 }
 
+// Asks Linux, without waiting (WNOHANG), whether it ended. If so: mark it done, count it out of `running`,
+// and keep its exit code (128 + signal number if a signal ended it). Returns true while it still runs.
 bool program_alive(Program *p, int *exit_code) {
     if (!p->done) {
         int status;
@@ -124,8 +145,10 @@ bool program_alive(Program *p, int *exit_code) {
     return !p->done;
 }
 
+// Closes its input: the program then reads "end of file", which tells many programs to finish.
 void program_close_input(Program *p) { if (p->in >= 0) { close(p->in); p->in = -1; } }
 
+// Sends a signal to its whole group (-pid), so programs it started stop too; if that fails, just to it.
 static void signal_it(Program *p, int sig) {
     if (kill(-p->pid, sig) != 0) kill(p->pid, sig);           /* its group, or (if that's gone) just it */
 }
@@ -133,6 +156,9 @@ static void signal_it(Program *p, int sig) {
 void program_kill(Program *p) { if (!p->done) signal_it(p, SIGTERM); }
 
 /* stop it for good: politely, then (after 0.2 s) not; collects it so no zombie stays */
+// HOW program_free() WORKS: if still running: close its input, ask it to stop (SIGTERM), wait up to
+// 20 x 10 ms, and if it's still there, force it (SIGKILL) and collect it. Then close all pipes and free it.
+// Note: this can pause Needle for up to 0.2 s.
 void program_free(Program *p) {
     if (!p) return;
     if (!p->done) {

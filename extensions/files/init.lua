@@ -16,10 +16,15 @@
 
 local ext = ...
 
+-- HOW THIS FILE FITS: a Lua extension that docks a View (the tree) on the left. It reads folders with nc.list, watches
+-- them with needle.watch (services.lua -> watch.c) and opens files with needle.open. Other extensions (map,
+-- tiny-screen) use needle.files. files.open: the set of folders shown open; rows: the flat list of visible lines;
+-- pick: the chosen row; top: the first row on screen.
 local files = { open = {}, watches = {}, rows = {}, pick = 1, top = 1 }
 needle.files = files
 
 -- the folder to show: the first file's folder, else where Needle was started
+-- The root folder: the first file given on the command line's folder, else where Needle was started, else home.
 local start_file = FILES and FILES[1]
 local function folder_of(p) return p:match("^(.*)/[^/]*$") or "." end
 files.root = nc.real_path(start_file and folder_of(start_file) or (os.getenv("PWD") or nc.home)) or nc.home
@@ -27,6 +32,9 @@ files.open[files.root] = true
 
 -- remembered between runs (data/files/state.txt): the folder, then the folders that were open in it.
 -- Started with no file from your home folder (a desktop launcher does that), the tree comes back as you left it.
+-- HOW THE TREE IS REMEMBERED: state.txt = the root on the first line, then each open folder.
+-- load_state(): if Needle was started from home with no file (like a desktop launcher), go back to the saved root and
+-- its open folders; if started in the same root as saved, just reopen the saved folders. save_state(): writes it.
 local state_file = nc.config_dir .. "/data/files/state.txt"
 local function load_state()
   local f = io.open(state_file, "r")
@@ -52,6 +60,8 @@ local function save_state()
 end
 load_state()
 
+-- join(): "dir/name" (without doubling the "/" at the very top). name_of(): the last part of a path.
+-- watch()/unwatch(): one watch per folder shown (false if it couldn't be watched, so it isn't tried again).
 local function join(dir, name) return dir == "/" and ("/" .. name) or (dir .. "/" .. name) end
 local function name_of(path) return path:match("[^/]+$") or path end
 
@@ -64,6 +74,9 @@ local function unwatch(dir)
   files.watches[dir] = nil
 end
 
+-- HOW rebuild() WORKS: save the state, then walk from the root: list each folder, sort it (folders first, then A-Z
+-- ignoring capitals), skip hidden "." names unless shown, add a row for each, and go into folders that are open
+-- (watching them). Then keep the same row chosen if it's still there (else the first).
 function files.rebuild()
   save_state()
   local rows = {}
@@ -93,6 +106,7 @@ end
 
 function files.selected() return files.rows[files.pick] end
 
+-- open_folder(): a new root: must be a real folder; stop all old watches; only the root open; rebuild.
 function files.open_folder(path)
   local real = nc.real_path((path:gsub("^~", nc.home)))
   local info = real and nc.info(real)
@@ -103,6 +117,7 @@ function files.open_folder(path)
   return true
 end
 
+-- Two touch points so other extensions can change what a row says and its colour (the defaults: its name, usual colour).
 needle.action("files.row", "What one row of the folder tree says.", function(row)
   return row.name
 end, { args = "row {path, name, folder, depth}", answer = "words" })
@@ -111,6 +126,7 @@ needle.action("files.row_colour", "The colour of one row's words (nil: the usual
 end, { args = "row {path, name, folder, depth}", answer = "colour or nil" })
 
 -- something changed on disk in a folder we show: read it again
+-- A change on disk inside any watched folder -> rebuild 0.1 s later. `pending` makes a burst of changes cause just one.
 local pending = false
 needle.on("file.changed", function(path)
   if pending then return end
@@ -131,6 +147,8 @@ files.view = tree
 local dock
 local EDGE = 6
 
+-- row_h()/header_h(): sizes from the font. rows_shown(): how many rows fit. keep_in_sight(): scroll so the chosen
+-- row is visible.
 local function row_h() return needle.look.font:height() + 4 end
 local function header_h() return needle.look.font:height() + 12 end
 local function rows_shown() return math.max(1, math.floor(((tree.h or 400) - header_h()) / row_h())) end
@@ -140,6 +158,10 @@ local function keep_in_sight()
   files.top = math.max(1, files.top)
 end
 
+-- HOW Tree:draw() WORKS: background, the edge line, the root's name in capitals; then each visible row: the chosen one
+-- highlighted (full bar if the tree has the keyboard, else a thin mark), indented by depth, an arrow for folders,
+-- the words and colour from the two touch points (guarded: a broken hook can't break the tree), and a dot on the file
+-- that is on the page.
 function Tree:draw(x, y, w, h)
   local font, look = needle.look.font, needle.look
   nc.rect(x, y, w, h, look.background)
@@ -167,6 +189,9 @@ function Tree:draw(x, y, w, h)
   if #files.rows == 0 then font:text("(empty)", x + 24, top + 2, look.dim) end
 end
 
+-- row_at(): which row is at that height (nil above the rows or past the end).
+-- open_file(): open on the page (or beside, in a panel, if the panels extension is on). toggle(): open/close a folder.
+-- width(): the tree's width: dragged or the setting; at least 120 px, leaving 200 px for the page.
 local function row_at(my)
   local i = files.top + math.floor((my - tree.y - header_h()) / row_h())
   return (my >= tree.y + header_h() and files.rows[i]) and i or nil
@@ -189,6 +214,8 @@ local function width()
   return math.max(120, math.min(dragging_width or tonumber(ext.get("width")) or 260, w - 200))
 end
 
+-- Tree:mouse(): the right edge resizes (saved as the setting when let go). A click on a row chooses it: a folder opens or
+-- closes, a file opens (middle button: beside).
 function Tree:mouse(kind, mx, my, button, clicks)
   if kind == "down" and mx >= self.x + self.w - EDGE then self.resizing = true; nc.pointer("resize-ew") return end
   if kind == "move" and self.resizing then dragging_width = mx - self.x; dock.size = width(); nc.redraw() return end
@@ -217,6 +244,7 @@ function Tree:wheel(dx, dy)
 end
 
 -- ------------------------------------------------------------------ showing and hiding
+-- show(): dock the tree (and read the folders) or undock it (giving the keyboard back to the page).
 local function show(yes)
   if yes and not dock then dock = needle.dock(tree, "left", width()); files.rebuild()
   elseif not yes and dock then
@@ -228,6 +256,9 @@ end
 files.show = show
 
 -- ------------------------------------------------------------------ commands and keys
+-- in_tree(): the tree's keys only work while it is shown and has the keyboard, so arrows etc. stay the page's otherwise.
+-- here(): where new things go: the chosen folder, or the chosen file's folder.
+-- tcmd(): makes a tree command with its keys; after each, the chosen row is kept in sight.
 local function free() return not needle.line.asking and not needle.views.top() end
 local function in_tree() return free() and needle.focus == tree and dock ~= nil end
 local function here()                                   -- the folder new things go in: the chosen folder, or the chosen file's
@@ -278,6 +309,8 @@ tcmd("back", "Back to the page.", "escape", function() needle.views.focus(needle
 tcmd("hidden", "Shows or hides hidden files.", "h", function() ext.set("show_hidden", not ext.get("show_hidden")) end)
 needle.on("setting.changed", function(name) if name == "files.show_hidden" then files.rebuild() end end)   -- at once, from anywhere
 
+-- ask_name(): asks for a name; refuses names starting with "/" or containing "." or ".." parts, so nothing can be made
+-- outside the chosen folder. choose(): rebuild and choose the new path.
 local function ask_name(label, start, done)
   needle.ask { label = label, text = start or "", done = function(name)
     if name == "" then return end
@@ -293,6 +326,9 @@ local function choose(path)                             -- after a change: choos
   keep_in_sight()
 end
 
+-- new-file: refuse if it exists; make missing folders; create the empty file; open it. new-folder: the same for folders.
+-- rename: os.rename, then every open page whose file was it (or inside it) follows the new path.
+-- delete: asks "y" first; os.remove only deletes files and EMPTY folders, so a whole folder can't vanish by accident.
 tcmd("new-file", "Makes a new file in the chosen folder.", "n", function()
   local dir = here()
   ask_name("New file in " .. name_of(dir) .. ": ", nil, function(name)

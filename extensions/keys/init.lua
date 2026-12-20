@@ -6,11 +6,15 @@
 -- whenever an extension loads, for its commands). It only hides keys (needle.unkey) and adds yours (needle.key):
 -- turn this extension off and every key is exactly as Needle and the extensions made it.
 
+-- HOW THIS FILE FITS: works only through commands.lua's public pieces: needle.key (add a key), needle.unkey (hide
+-- someone else's key), C.keys / C.list (read). Because it never deletes anyone's key, turning it off undoes everything.
 local ext = ...
 local file = nc.config_dir .. "/keys.txt"
 local C = needle.commands
 
 -- ------------------------------------------------------------------ keys.txt
+-- mine: your chosen keys per command (read from keys.txt). read(): each "command = keys, keys" line into mine.
+-- write(): mine back to keys.txt, sorted.
 local mine = {}                                        -- mine[command] = { "keys", … } (an empty list: no keys)
 local function read()
   mine = {}
@@ -39,6 +43,8 @@ local function write()
 end
 
 -- every key bound to a command by someone else (not hidden)
+-- others(): keys for this command that someone else bound and that aren't hidden.
+-- has_mine(): is this key already bound by this extension for this command as YOUR choice (custom)?
 local function others(name)
   local out = {}
   for keys, list in pairs(C.keys) do
@@ -54,6 +60,9 @@ local function has_mine(keys, name)
 end
 
 -- put my keys in place: hide the others' keys for those commands, add mine (safe to do again and again)
+-- HOW apply() WORKS (safe to run any number of times): 1. remove this extension's custom bindings you no longer want.
+-- 2. for each command in mine: hide every other key for it, and add each of your keys (marked custom) if not there.
+-- Runs at load, at start, and after any other extension loads (its commands may be in keys.txt).
 local function apply()
   for keys, list in pairs(C.keys) do                   -- my own old keys that aren't wanted any more go
     for i = #list, 1, -1 do
@@ -74,6 +83,8 @@ local function apply()
   nc.redraw()
 end
 -- forget my keys for one command (they stay hidden until reload, so reload)
+-- reset(): forget your keys for one command and reload this extension, which removes all its hides and keys at once
+-- and then applies the rest again (the simplest way to give the old keys back).
 local function reset(name)
   mine[name] = nil
   write()
@@ -86,6 +97,8 @@ K.name = "keys"
 local view = K:new()
 view.filter, view.pick, view.top, view.capturing = "", 1, 1, nil
 
+-- rows(): every command (not ask: or keys: ones) whose name or description contains what you typed.
+-- clash(): other commands on the same key.
 local function rows()
   local out, f = {}, view.filter:lower()
   for _, name in ipairs(C.names()) do
@@ -109,6 +122,11 @@ end
 
 -- a real clash: two commands that work everywhere (no "only when …") on the same key: only one of them can run
 -- (both work right now, on the page with nothing open: commands that only work inside a view don't count)
+-- HOW A "REAL" CLASH IS DECIDED: two commands on one key only matter if both can run in the same situation. everywhere():
+-- while something is open, only commands with no `when` count; otherwise, those whose `when` says yes right now.
+-- real_clashes(): for each of this command's keys, the other commands (from another extension) that also count.
+-- check_clashes(): reports each clashing key once in the journal and once on the bottom line. Runs at start and 0.3 s
+-- after extensions load.
 local function everywhere(c)
   if not c then return false end
   if needle.views.top() or needle.line.asking then return not c.when end   -- (while something is open: only "always")
@@ -147,6 +165,9 @@ needle.command("keys:clashes", "Says which keys two commands share.", function()
   if check_clashes() == 0 then needle.say("No key is used twice") end
 end)
 
+-- HOW K:draw() WORKS: title and what you're finding; three columns: command, its keys ("!" in red for a real clash),
+-- and whose it is ("(changed)" if you changed it); the chosen row highlighted (or "press the new keys" while
+-- capturing); underneath, its description and what else uses its keys.
 function K:draw(x, y, w, h)
   local font, look = needle.look.font, needle.look
   local lh = font:height() + 4
@@ -193,6 +214,7 @@ function K:draw(x, y, w, h)
   font:text("type to find · ↑↓ choose · Enter change · Delete no keys · Ctrl+R back to how it was · Esc close", x + 16, by + 4 + lh * 2, look.dim)
 end
 
+-- Typed letters narrow the list (not while capturing new keys).
 function K:text(t)
   if view.capturing then return end
   view.filter = view.filter .. t
@@ -201,6 +223,8 @@ function K:text(t)
 end
 
 -- while capturing, the next keys pressed are the new keys (nothing else happens with them)
+-- HOW CAPTURING WORKS: after Enter, the NEXT key pressed (anything, even Ctrl+S) is caught here before Needle uses it:
+-- Escape cancels; any other key becomes the command's only key (saved and applied). STOP keeps it from doing anything else.
 needle.before("key", function(keys)
   if not view.capturing or needle.views.top() ~= view then return end
   local name = view.capturing
@@ -215,6 +239,7 @@ needle.before("key", function(keys)
   return needle.STOP, true
 end)
 
+-- The manager's own keys only work while it is the top overlay (see commands.lua's `when`).
 local function open() return needle.views.top() == view and not needle.line.asking end
 local function vcmd(name, about, keys, fn)
   needle.command("keys:" .. name, about, function() fn(); nc.redraw() end, open)

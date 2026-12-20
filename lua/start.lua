@@ -17,8 +17,11 @@
 --
 -- needle_event(kind, …) at the bottom is the only function main.c calls: every key, letter, click and frame.
 
+-- Lets require "journal" find lua/journal.lua etc. (nc.data_dir comes from door.c).
 package.path = nc.data_dir .. "/lua/?.lua;" .. package.path
 
+-- `needle` is a global table: every extension sees it. The ORDER of the requires below matters:
+-- each part may use the parts loaded before it (e.g. settings must exist before look reads the font size).
 needle = { version = "1.0" }
 
 local journal = require "journal"
@@ -38,6 +41,8 @@ needle.commands, needle.command, needle.key, needle.run = commands, commands.add
 needle.unkey = commands.unbind
 
 -- wake_in(seconds): "tick me again by then" (the loop otherwise sleeps up to half a second between ticks)
+-- wake_at: the earliest time someone asked to be woken (math.huge = nobody). The tick handler below
+-- uses it to tell main.c how long it may sleep.
 local wake_at = math.huge
 function needle.wake_in(seconds) wake_at = math.min(wake_at, nc.time() + seconds) end
 
@@ -53,6 +58,7 @@ needle.services = services
 needle.later, needle.every, needle.watch, needle.task = services.later, services.every, services.watch, services.task
 needle.glass, needle.animate = services.glass, services.animate
 
+-- needle.main = the one page (DocView) that always exists; needle.focus = the view that gets the keys.
 needle.Doc = require "doc"
 needle.DocView = require "docview"
 needle.main = needle.DocView:new()
@@ -63,6 +69,7 @@ needle.sandbox = require "sandbox"
 needle.explain = require "explain"                    -- "did you mean …?" for extensions' mistakes
 needle.extensions = require "extensions"
 
+-- Signals are announced here with a description, so the extension reference can list them.
 touch.signal("start", "Needle has started: every extension is loaded and the files are open.")
 touch.signal("tick", "About 2 to 60 times a second (more while programs run or something animates).", { args = "time in seconds" })
 touch.signal("focus", "The window got or lost the keyboard.", { args = "true / false" })
@@ -76,6 +83,17 @@ touch.signal("setting.changed", "A setting changed.", { args = "name, value" })
 -- ------------------------------------------------------------------ events from main.c
 local swallow_text = false    -- a key that ran a command also sends its letter: that letter isn't typed
 
+-- HOW needle_event() WORKS: main.c calls this for everything. It decides, by `kind`:
+-- - tick: emit "tick"; then answer how long main.c may sleep: until wake_at (at most 0.5 s).
+--   If wake_at has passed, forget it, ask for a redraw, and sleep 0.5 s.
+-- - draw: the "draw" touch point gets the canvas size; extensions and views draw there.
+-- - ctrl+shift+escape: handled here, before any extension can see it, so it ALWAYS works:
+--   every extension that is on is cleaned away (for this run only), overlays and questions are closed.
+-- - key: goes through the "key" touch point. If something used the key (a command ran), the letter that SDL
+--   also sends for that key must not be typed: swallow_text remembers this until the next key or tick.
+-- - text: typed letters, unless swallowed.
+-- - the rest: passed on through their touch point (call = can be stopped/replaced; emit = only heard).
+-- After anything except tick/draw/mouse_move/bye: ask for a redraw.
 function needle_event(kind, a, b, c, d, ...)
   if kind == "tick" then
     swallow_text = false
@@ -120,12 +138,16 @@ function needle_event(kind, a, b, c, d, ...)
 end
 
 -- ------------------------------------------------------------------ start
+-- START-UP ORDER: an empty page first (so there's always something), then the extensions, then the files from
+-- the command line (each guarded: a bad path is reported, not fatal), then the "start" signal.
 needle.show(needle.Doc.new())
 needle.extensions.load_all()
 for _, path in ipairs(FILES) do touch.guard("needle", needle.open, path) end   -- a folder or unreadable file: said, not fatal
 needle.started = true
 touch.emit("start")
 
+-- needle --check: print what loaded and every error from the journal, then quit with 0 (all good) or 1.
+-- needle --test FILE: run lua/testing.lua, which runs the test file.
 if MODE == "check" then
   local lines, failed = needle.extensions.report()
   print("Needle " .. needle.version .. ": extensions in " .. nc.data_dir .. "/extensions and " .. nc.config_dir .. "/extensions")

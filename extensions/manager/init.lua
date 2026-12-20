@@ -4,6 +4,9 @@
 --          I install from a Git link · U update one installed from Git · X remove one of yours (moved to ~/.config/needle/removed) · Esc close
 -- The extension menu (Ctrl+E) is for seeing how extensions work; this is for choosing which ones you have.
 
+-- HOW THIS FILE FITS: an overlay view, like the menu, but for choosing which extensions you have. It only uses
+-- needle.extensions (lua/extensions.lua): turn_on / turn_off / reload / find_new, and runs git through nc.run.
+-- view.left: the chosen row.
 local ext = ...
 local E = needle.extensions
 
@@ -12,6 +15,7 @@ M.name = "manager"
 local view = M:new()
 view.left = 1
 
+-- groups(): one row per extension. chosen_group(): the chosen row (kept inside the list).
 local function groups()                                -- every extension
   local out = {}
   for _, r in ipairs(E.list) do out[#out + 1] = { name = r.name, owner = r.name, rec = r } end
@@ -19,6 +23,9 @@ local function groups()                                -- every extension
 end
 local function chosen_group() local gs = groups(); view.left = math.max(1, math.min(view.left, #gs)); return gs[view.left] end
 
+-- HOW M:draw() WORKS: on the left, every extension with its status (scrolled so the chosen one is visible, the chosen
+-- one highlighted); on the right, the chosen one's name, status, where it's from, its "about" wrapped to fit, and why
+-- it isn't on (if it's waiting or failed); the keys at the bottom.
 function M:draw(x, y, w, h)
   local font, look = needle.look.font, needle.look
   local lh = font:height() + 4
@@ -59,6 +66,7 @@ function M:draw(x, y, w, h)
   font:text("↑↓ choose · Space on/off · Enter its info and settings · I install from Git · U update · X remove · Esc close", x + 16, bottom + 14, look.dim)
 end
 
+-- A click on the left list chooses a row (the same sums as drawing); a double click opens its settings.
 function M:mouse(kind, mx, my, button, clicks)
   if kind ~= "down" then return end
   local lh = needle.look.font:height() + 4
@@ -76,6 +84,10 @@ function M:mouse(kind, mx, my, button, clicks)
 end
 
 -- ------------------------------------------------------------------ doing things
+-- HOW install() WORKS: ask for a Git link; the name is its last part without ".git" (must be a valid name); refuse if
+-- that folder exists; start `git clone --depth 1` WITHOUT waiting. A timer checks every 0.2 s (reading git's output
+-- so its pipe never fills); when git ends: failure -> say git's first error line; success -> find it, turn it on, and
+-- remind you to read code you didn't write.
 local function install()
   needle.ask { label = "Install from a Git link: ", done = function(url)
     url = url:match("^%s*(.-)%s*$"):gsub("/+$", "")
@@ -106,6 +118,8 @@ local function install()
   end }
 end
 
+-- remove(): only your own extensions. After a "y": turn it off, MOVE its folder to ~/.config/needle/removed/<name>-<time>
+-- (nothing is deleted, so it can be brought back), and forget it.
 local function remove(r)
   if r.origin ~= "yours" then return needle.say(r.name .. " comes with Needle: turn it off instead (Space)") end
   needle.ask { label = "Remove " .. r.name .. "? It's moved to " .. nc.config_dir .. "/removed (y = remove) ", done = function(a)
@@ -122,6 +136,9 @@ local function remove(r)
 end
 
 -- ------------------------------------------------------------------ keys
+-- open(): the manager's keys only work while it's the top overlay and nothing is asked. vcmd(): makes such a command.
+-- Space: turning one ON from here counts as you allowing what it asks for (power, network ...), noted in the journal.
+-- U: `git pull --ff-only` in its folder (only for yours installed from Git), then reload if anything changed.
 local function open() return needle.views.top() == view and not needle.line.asking end
 local function vcmd(name, about, keys, fn)
   needle.command("manager:" .. name, about, function() fn(); nc.redraw() end, open)

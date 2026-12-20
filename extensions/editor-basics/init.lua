@@ -13,6 +13,8 @@
 local ext = ...
 local DocView = needle.DocView
 
+-- on(): is this part's setting switched on? indent_unit(): editor-basics.indent spaces, or a tab if not a number.
+-- focused_page(): does this page have the keyboard (the band and brackets only show on that one)?
 local function on(name) return ext.get(name) end
 local function indent_unit()
   local n = tonumber(ext.get("indent"))
@@ -21,6 +23,8 @@ end
 local function focused_page(view) return needle.focus == view end
 
 -- ------------------------------------------------------------------ line numbers
+-- LINE NUMBERS: the margin is made wide enough for the biggest line number (at least 3 digits) plus room; each line's
+-- number is drawn right-aligned in it, the cursor's line in the bright colour.
 needle.replace("page.margin", function(original, view, doc)
   if not on("line_numbers") then return original(view, doc) end
   return needle.look.font:width(string.rep("0", math.max(3, #tostring(#doc.lines)))) + 24
@@ -33,6 +37,7 @@ needle.after("page.draw_margin", function(_, view, doc, l, x, y, w)
 end)
 
 -- ------------------------------------------------------------------ the current line
+-- CURRENT LINE: before the cursor's line is drawn (and only without a selection), paint a faint band behind it.
 needle.before("page.draw_line", function(view, doc, l, x, y)
   if on("current_line") and l == doc.l and focused_page(view) and not doc:selection() then
     nc.rect(view.text_x, y, view.x + view.w - view.text_x, view:line_h(), "#ffffff12")
@@ -41,6 +46,9 @@ end)
 
 -- ------------------------------------------------------------------ matching brackets
 local OPEN, CLOSE = { ["("] = ")", ["["] = "]", ["{"] = "}" }, { [")"] = "(", ["]"] = "[", ["}"] = "{" }
+-- HOW partner() WORKS: if (l, c) is an opening bracket, walk forward; if a closing one, walk backward. Count the same
+-- bracket up (depth + 1) and its partner down; when the count returns to 0, that's the match. Gives up after 4000
+-- lines. (Brackets inside quotes are counted too.)
 local function partner(doc, l, c)                     -- where the bracket at (l, c) is matched, or nil
   local ch = doc.lines[l]:sub(c, c)
   local step, want = 1, OPEN[ch]
@@ -59,6 +67,8 @@ local function partner(doc, l, c)                     -- where the bracket at (l
   end
   return nil
 end
+-- brackets(): which pair to underline: the bracket just after the cursor, else just before. The answer is kept until
+-- the text changes or the cursor moves (the key), because drawing asks for every line, every frame.
 local cache = {}
 local function brackets(doc)                           -- the pair to show, worked out once per change or move
   local key = doc.change .. ":" .. doc.l .. ":" .. doc.c
@@ -87,11 +97,21 @@ needle.after("page.draw_line", function(_, view, doc, l, x, y)
 end)
 
 -- ------------------------------------------------------------------ typing: auto-indent and closing pairs
+-- typing: true only while a TYPED letter is being handled (the "text" touch point), so pastes and programs
+-- inserting text don't get brackets added.
 local typing = false                                   -- (only letters you type are helped, not pastes or programs)
 needle.replace("text", function(original, t) typing = true; local r = original(t); typing = false; return r end)
 
 local PAIRS = { ["("] = ")", ["["] = "]", ["{"] = "}", ['"'] = '"', ["'"] = "'" }
 local replacing = false                                  -- (find and replace's own inserts are just text)
+-- HOW THE INSERT HOOK WORKS:
+-- 1. inserts made by this extension itself (replacing = true) pass straight through.
+-- 2. Enter (a single "\n", no selection): keep the line's indent. After an opening bracket, one more indent; if the
+--    closing bracket comes right after the cursor, put it on its own line and the cursor on the middle line.
+-- 3. a typed closing letter when the same letter is next: just step over it.
+-- 4. a typed opening letter: with words selected, wrap them; otherwise add the closing one (not before a word, and
+--    not a quote right after a word, e.g. don't) and put the cursor between them.
+-- 5. anything else: insert as usual.
 needle.replace("doc.insert", function(original, doc, text)
   if replacing then return original(doc, text) end
   local line, c = doc.lines[doc.l], doc.c
@@ -137,6 +157,7 @@ needle.replace("doc.insert", function(original, doc, text)
 end)
 
 -- Backspace between an empty pair deletes both
+-- Backspace between an empty pair, e.g. (|), deletes both, and stops the normal Backspace.
 needle.before("command", function(name)
   if name ~= "delete:back" or not on("close_pairs") then return end
   local v = needle.focus
@@ -152,6 +173,9 @@ needle.before("command", function(name)
 end)
 
 -- ------------------------------------------------------------------ indenting selected lines
+-- selected_lines(): first and last selected line (a selection ending at the very start of a line doesn't count that line).
+-- plain(): runs fn as ONE undo step, with replacing = true so the insert hook above leaves the text alone.
+-- each_line(): replaces each line by fn(line), then selects the lines again.
 local function selected_lines(doc)
   local l1, _, l2, c2 = doc:selection()
   if not l1 then return nil end
@@ -177,6 +201,9 @@ local function each_line(doc, l1, l2, fn)
   end)
   doc:set_cursor(l1, 1); doc:set_cursor(l2, #doc.lines[l2] + 1, true)
 end
+-- Tab with lines selected: indent them all (empty lines stay empty). Tab without a selection: insert the indent unit
+-- if it's spaces; if it's a tab, let Needle's own "tab" command do it.
+-- Shift+Tab: remove one indent unit (or else one space/tab) from each line.
 needle.before("command", function(name)
   if name ~= "tab" then return end
   local v = needle.focus
@@ -202,6 +229,8 @@ DocView.command("editor:dedent", "Un-indents the line (or the selected lines).",
 end)
 
 -- ------------------------------------------------------------------ lines
+-- move_line(): swap this line with the one above/below by removing both and inserting them the other way round (as one
+-- undo), then put the cursor on the moved line, same column. copy-line and delete-line work the same simple way.
 local function move_line(doc, by)
   local l = doc.l
   local to = l + by
@@ -234,6 +263,8 @@ end)
 -- ------------------------------------------------------------------ find and replace (see the top for keys)
 -- Ctrl+F asks what to find (every match lights up while you type); Enter goes to the next one.
 -- F3 / Shift+F3 the next / the one before. Ctrl+H replaces every match, as one undo. Escape stops the lights.
+-- HOW FIND WORKS: find.word is what's being searched for (nil = nothing lit up).
+-- matches_in(): every place the word is in a line, ignoring capitals (plain search, no patterns).
 local find = { word = nil }
 local function matches_in(line, word)
   local out, from = {}, 1
@@ -247,6 +278,8 @@ local function matches_in(line, word)
   end
   return out
 end
+-- go(): look from the cursor (going back: from the selection's start) line by line, wrapping around the end, for the
+-- next (or previous) match, and select it. None at all -> say so.
 local function go(doc, back)
   local w = find.word
   if not w or w == "" then return needle.say("Nothing to find: Ctrl+F") end
@@ -269,6 +302,9 @@ local function go(doc, back)
   end
   needle.say("\"" .. w .. "\" isn't on this page")
 end
+-- Every match on the main page is underlined while find.word is set.
+-- ask_find(): asks "Find:"; each letter typed updates find.word (through suggest, used here just to hear typing),
+-- so matches light up live; Enter goes to the next one (or runs then_fn, for replace); Escape clears.
 needle.after("page.draw_line", function(_, view, doc, l, x, y)
   if not find.word or view ~= needle.main then return end
   for _, m in ipairs(matches_in(doc.lines[l], find.word)) do
@@ -289,6 +325,9 @@ DocView.command("editor:find", "Finds words on the page (every match lights up).
 DocView.command("editor:find-next", "The next match.", "f3", function(v, doc) go(doc) end)
 DocView.command("editor:find-before", "The match before.", "shift+f3", function(v, doc) go(doc, true) end)
 DocView.command("editor:find-off", "Stops lighting up matches.", "escape", function() if find.word then find.word = nil; nc.redraw() end end)
+-- HOW REPLACE ALL WORKS: ask what to find, then what to put instead. Walk the lines from the LAST to the first, and the
+-- matches in each line from last to first, so each replacement can't move the places of the ones still to do.
+-- Everything is one undo step.
 DocView.command("editor:replace", "Replaces every match on the page (one undo puts them all back).", "ctrl+h", function()
   ask_find(function(word)
     if word == "" then return end

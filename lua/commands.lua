@@ -11,6 +11,9 @@
 -- Touch points: "command" (running any command) and "key" (any key press) are actions, so an extension can
 -- watch or change what every command and every key does.
 
+-- HOW THIS FILE FITS: start.lua puts add/bind/run/unbind into needle (needle.command, needle.key, needle.run,
+-- needle.unkey). The "key" action below is what start.lua's needle_event calls for every key press.
+-- extensions.lua calls remove_owner() when an extension goes off. The keys extension shows/changes bindings.
 local touch = require "touch"
 local journal = require "journal"
 
@@ -19,6 +22,10 @@ local commands = { list = {}, keys = {}, hidden = {} }    -- keys["ctrl+s"] = { 
 
 -- A command can be replaced by another extension; the one it replaced is kept underneath, and comes back
 -- when the replacer is turned off.
+-- HOW add() WORKS: check the arguments (explain.lua gives a friendly error) -> if the name belongs to someone
+-- else and this extension is fenced (power: limited, or a program without power: full), refuse -> note a
+-- takeover in the journal -> the new command goes on top, keeping the old one underneath (`under`), skipping
+-- this extension's own older versions so redefining doesn't pile up copies.
 function commands.add(name, about, fn, when)
   require("explain").check("needle.command", "name, about, fn [, when]",
     { { "string", "name" }, { "string|nil", "about" }, { "function", "fn" }, { "function|nil", "when" } }, name, about, fn, when)
@@ -41,6 +48,7 @@ function commands.add(name, about, fn, when)
   commands.list[name] = { name = name, about = about or "", fn = fn, when = when, owner = touch.owner, under = under }
 end
 
+-- bind(): adds the key at the FRONT of that key's list, so the newest binding is tried first.
 function commands.bind(keys, name)
   require("explain").check("needle.key", "keys, command", { { "string", "keys" }, { "string", "command" } }, keys, name)
   local list = commands.keys[keys] or {}
@@ -54,6 +62,7 @@ end
 function commands.unbind(keys, name)
   commands.hidden[#commands.hidden + 1] = { keys = keys, command = name, owner = touch.owner }
 end
+-- is_hidden(): a binding is hidden if someone OTHER than its owner unkeyed that key (for that command, or for all).
 local function is_hidden(b)
   for _, h in ipairs(commands.hidden) do
     if h.keys == b.keys and (h.command == nil or h.command == b.command) and h.owner ~= b.owner then return true end
@@ -63,6 +72,7 @@ end
 commands.is_hidden = is_hidden
 
 -- can this command run right now?
+-- ready(): no `when` -> always. Else ask `when` (guarded, as the command's owner); an error counts as "no".
 function commands.ready(c)
   if not c.when then return true end
   local ok, yes = touch.guard(c.owner, c.when)
@@ -72,6 +82,8 @@ end
 -- run a command (through the "command" touch point)
 function commands.run(name, ...) return touch.call("command", name, ...) end
 
+-- The "command" action: unknown name -> say so, answer false. Otherwise run it as its owner (guarded);
+-- on failure say who failed. Answers what guard answered (true + the command's answers, or false + error).
 touch.action("command", "Runs a command by its name.", function(name, ...)
   local c = commands.list[name]
   if not c then needle.say("No command called \"" .. tostring(name) .. "\"") return false end
@@ -80,6 +92,9 @@ touch.action("command", "Runs a command by its name.", function(name, ...)
   return table.unpack(r, 1, r.n)
 end, { args = "name, …", answer = "whatever the command answers" })
 
+-- The "key" action: try each binding of this key, newest first; the first one whose command exists, isn't hidden
+-- and is ready right now runs, and the answer is true (start.lua then doesn't type the key's letter).
+-- This is how one key (e.g. Return) can mean different things: "ask:answer" only when asking, else the page's.
 touch.action("key", "A key was pressed: runs the command bound to it, if it can run now.", function(keys, repeating)
   for _, b in ipairs(commands.keys[keys] or {}) do
     local c = commands.list[b.command]
@@ -99,6 +114,8 @@ function commands.keys_for(name)
 end
 
 -- remove an extension's commands and keys (turned off / reloading)
+-- HOW remove_owner() WORKS: for every command, walk its stack of layers (top to bottom) and cut out this owner's
+-- layers; whatever was under comes back. Then remove its key bindings (dropping empty keys) and its unkeys.
 function commands.remove_owner(owner)
   for name, c in pairs(commands.list) do
     local keep, prev = c, nil                          -- take the owner's layers out; what's under comes back
@@ -118,6 +135,7 @@ function commands.remove_owner(owner)
   for i = #commands.hidden, 1, -1 do if commands.hidden[i].owner == owner then table.remove(commands.hidden, i) end end
 end
 
+-- of(): one extension's commands, A-Z. names(): every command's name, A-Z.
 function commands.of(owner)
   local out = {}
   for _, c in pairs(commands.list) do if c.owner == owner then out[#out + 1] = c end end

@@ -5,22 +5,31 @@
 #                            extensions), cmake/git/curl/fontconfig (litehtml), pyright (lsp for Python)
 #   PREFIX=/usr/local sh install.sh    for every user (default: ~/.local, just you)
 # It asks for your password only to install packages (sudo). Arch, Debian/Ubuntu, Fedora, Alpine and Void.
+# set -e: stop at the first command that fails (except where "|| ..." handles the failure).
 set -e
 
+# WHERE THE CODE GOES: SRC is NEEDLE_SRC if set, else ~/.local/src/needle-terminal.
+# But if this script is itself inside a copy of Needle (it can see lua/start.lua and Makefile next to it)
+# and NEEDLE_SRC wasn't set, that copy is used instead of downloading another.
 REPO=https://github.com/Aaryan-25/needle-terminal
 SRC="${NEEDLE_SRC:-$HOME/.local/src/needle-terminal}"
 # run from inside a copy of Needle (git clone, then sh install.sh): use that copy
 HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
 if [ -z "$NEEDLE_SRC" ] && [ -f "$HERE/lua/start.lua" ] && [ -f "$HERE/Makefile" ]; then SRC="$HERE"; fi
+# PREFIX: where it is installed (default ~/.local). ALL=yes when run with --all (also install the extras).
 PREFIX="${PREFIX:-$HOME/.local}"
 ALL=no
 [ "$1" = "--all" ] && ALL=yes
 
+# say(): prints a heading in bold. SUDO: use sudo for packages, unless already running as root.
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 SUDO=sudo
 [ "$(id -u)" = 0 ] && SUDO=
 
 # ------------------------------------------------------------------ the packages, for your system
+# WHICH SYSTEM: each Linux family leaves a tell-tale file (/etc/arch-release, /etc/debian_version ...),
+# or for Void, the xbps-install command. The first match decides which package manager and names to use.
+# Unknown system: say what's needed and carry on anyway (maybe it's all installed already).
 if [ -f /etc/arch-release ]; then
   say "Arch: installing what Needle needs"
   $SUDO pacman -S --needed --noconfirm base-devel git pkgconf sdl3 mesa harfbuzz fontconfig ttf-dejavu
@@ -55,6 +64,8 @@ else
 fi
 
 # ------------------------------------------------------------------ the code: get it, or bring it up to date
+# GET THE CODE: if SRC is already a git copy, update it (fast-forward only, never overwriting your changes;
+# if that fails, build what's there). Otherwise make the folder above it and clone the repo.
 if [ -d "$SRC/.git" ]; then
   say "Updating Needle in $SRC"
   git -C "$SRC" pull --ff-only || echo "(couldn't update it: building what's there)"
@@ -65,6 +76,8 @@ else
 fi
 
 # ------------------------------------------------------------------ build, check, install
+# BUILD, TEST, INSTALL: make; then make test (failures are reported, but don't stop the install);
+# then install: if PREFIX is writable (or can be made), as you; otherwise with sudo.
 cd "$SRC"
 say "Building"
 make
@@ -77,6 +90,7 @@ else
   $SUDO make install PREFIX="$PREFIX"
 fi
 
+# Last: tell how to start it. If PREFIX/bin is already in PATH, just `needle`; else the full path and how to add it.
 say "Done."
 case ":$PATH:" in
   *":$PREFIX/bin:"*) echo "Start it with:  needle   (or needle notes.txt)" ;;

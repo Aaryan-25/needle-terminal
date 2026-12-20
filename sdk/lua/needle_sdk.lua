@@ -19,10 +19,17 @@
 --   ext.panel(name, side, size) / ext.overlay(name) → p: p:draw(ops…) p:keys(…) p:close(), p.on_size/mouse/wheel/key/text = fn
 --   ext.later(s, fn) / ext.every(s, fn) · ext.fields(word) → table · ext.run()
 
+-- HOW THIS FILE FITS: a program extension written in Lua (or a walled Lua extension, through host.lua) requires this.
+-- It speaks the bridge's language (extensions/bridge/init.lua) over stdin/stdout. STOP and ORIGINAL are unique
+-- empty tables a hook can return to mean "stop" / "do it the usual way". ext.name and ext.data come from the
+-- environment the bridge sets (NEEDLE_EXTENSION, NEEDLE_DATA).
 local ext = { STOP = {}, ORIGINAL = {} }
 ext.name = os.getenv("NEEDLE_EXTENSION") or "extension"
 ext.data = os.getenv("NEEDLE_DATA") or "."
 
+-- esc()/unesc(): the bridge's escaping (\\ \t \n). word(): nil becomes "". value(): "true"/"false"/numbers back
+-- into Lua values. send(): one line of words to Needle, flushed at once (else it would sit in a buffer).
+-- split(): a line back into words.
 local function esc(w) return (tostring(w):gsub("\\", "\\\\"):gsub("\t", "\\t"):gsub("\n", "\\n")) end
 local function unesc(w) return (w:gsub("\\(.)", function(c) return c == "t" and "\t" or c == "n" and "\n" or c end)) end
 local function word(v) if v == nil then return "" end return tostring(v) end
@@ -44,6 +51,8 @@ local function split(line)
 end
 
 -- ------------------------------------------------------------------ reading Needle (lines can wait their turn)
+-- HOW ext.call() WORKS: send "call <id> <what> ...", then read lines until "reply <id>" comes. Other lines that arrive
+-- meanwhile are queued, and run() handles them afterwards in order. "ok" -> the answers; else an error with the reason.
 local queue = {}
 local function next_line() return io.stdin:read("l") end
 local ids = 0
@@ -66,6 +75,9 @@ end
 -- ------------------------------------------------------------------ what it says
 function ext.say(w) send("say", w) end
 function ext.log(w) send("log", w) end
+-- The tables below remember this program's functions by name, so that when Needle's lines arrive ("run x",
+-- "event p", "ask ..."), handle() knows which function to call. A command name without ":" gets "<name>:" in front.
+-- on(): tells Needle only once per point, however many functions listen.
 local commands, ons, befores, replaces, actions, changed, panels = {}, {}, {}, {}, {}, {}, {}
 function ext.command(name, about, fn, key)
   local full = name:find(":", 1, true) and name or (ext.name .. ":" .. name)
@@ -84,6 +96,7 @@ function ext.replace(point, fn) replaces[point] = fn; send("replace", point) end
 function ext.action(name, about, fn) actions[name] = fn; send("action", name, about) end
 function ext.signal(name, about) send("signal", name, about) end
 function ext.emit(name, ...) send("emit", name, ...) end
+-- full(): a setting name without a "." is this extension's own ("<name>.x").
 local function full(name) return name:find(".", 1, true) and name or (ext.name .. "." .. name) end
 function ext.setting(name) return value((ext.call("setting", full(name)))) end
 function ext.set(name, v) ext.call("set", full(name), word(v)) end
@@ -93,6 +106,8 @@ function ext.ask(question, text, choices)
   return ok and answer or nil
 end
 
+-- doc_arg()/with_doc(): if a document path is given, "doc=<path>" goes first in the call's words (the bridge reads
+-- it); otherwise the call works on the page shown. The functions below are thin wrappers around ext.call / send.
 local function doc_arg(d) if d and d ~= "" then return "doc=" .. d end end
 local function with_doc(d, ...) if doc_arg(d) then return doc_arg(d), ... end return ... end
 function ext.text(d) return ext.call("text", with_doc(d)) or "" end
@@ -118,6 +133,8 @@ function ext.line_look(d, l, parts)
 end
 function ext.cursor_look(shape, colour) send("cursor-look", shape, colour) end
 
+-- A panel object only remembers its name; draw/keys/close send lines. on_size/on_mouse/... functions set on it are
+-- called when Needle sends the matching panel- lines.
 local Panel = {}
 Panel.__index = Panel
 function Panel:draw(...) send("draw", self.name, ...) end
@@ -134,6 +151,7 @@ function ext.overlay(name)
   return panels[name]
 end
 
+-- fields(): "k=v k=v" (how the bridge sends a table) back into a table.
 function ext.fields(w)
   local out = {}
   for part in (w or ""):gmatch("[^ ]+") do
@@ -145,11 +163,17 @@ end
 
 -- timers: run between lines (Lua's io can't wait with a time limit, so they're checked as lines come and on
 -- a small "tick" line the host asks Needle for: see run())
+-- Timers are only checked between lines in run() (see the bug note there), in whole seconds (os.time).
 local timers = {}
 function ext.later(s, fn) timers[#timers + 1] = { at = os.time() + s, fn = fn } end
 function ext.every(s, fn) timers[#timers + 1] = { at = os.time() + s, every = s, fn = fn } end
 
 -- ------------------------------------------------------------------ the loop
+-- HOW handle() WORKS (one line from Needle), all inside pcall so one failing hook can't end the program:
+-- run -> the command; event -> every listener; ask before -> the before hook; returning STOP answers "stop" (with
+-- any answers after it), anything else "go"; ask replace -> nothing or ORIGINAL answers "original", else "done" +
+-- answers; ask do -> the action's answers; setting -> every setting_changed listener; panel-x -> that panel's on_x.
+-- If it fails: print and log the error, and if Needle was asking, still answer (go / original) so Needle never waits.
 local function answers(r)
   local out = {}
   for i = 1, r.n do out[i] = word(r[i]) end
@@ -197,6 +221,8 @@ local function handle(w)
   end
 end
 function ext.handle(w) handle(w) end
+-- HOW run() WORKS: forever: handle queued lines, run due timers, then WAIT for the next line from Needle; Needle
+-- closing the pipe or saying "bye" ends it.
 function ext.run()
   while true do
     while #queue > 0 do handle(table.remove(queue, 1)) end

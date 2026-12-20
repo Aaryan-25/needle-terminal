@@ -4,6 +4,9 @@
  * Shaping (when built with HarfBuzz): font_shape turns words into the font's own glyphs, joined and placed the way
  * the script needs (Hindi conjuncts, Arabic joining, ligatures), and font_glyphs draws them.
  */
+// HOW THIS FILE FITS: door.c lets Lua load fonts (nc.font) and draw/measure words with them.
+// Letters end up on the canvas through canvas_blend (canvas.c). stb_truetype (vendor/) does the font reading;
+// HarfBuzz (optional) does the joining of letters for scripts that need it.
 #include "needle.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,12 +20,16 @@
 #include <hb.h>
 #endif
 
+// A Glyph is one letter made ready to draw: its grey-level picture, size, where it sits relative to the pen
+// (xoff, yoff), and how far the pen moves after it (advance). advance = -1 means "not made yet".
 typedef struct {
     unsigned char *bitmap;      /* how dark each pixel is, 0..255 */
     int w, h, xoff, yoff, advance;
     bool other;                 /* this font doesn't have it: the fallback font draws it */
 } Glyph;
 
+// PAGES: every possible Unicode letter (0x110000 of them) split into pages of 256. A page is only made when one
+// of its letters is first used, so memory is spent only on letters actually drawn.
 #define PAGES (0x110000 / 256)
 struct Font {
     unsigned char *file;        /* the TTF's bytes (stb_truetype reads them from here) */
@@ -39,6 +46,8 @@ struct Font {
 };
 
 /* letters f lacks are drawn by other; the letters made so far are forgotten, so they're asked again */
+// Sets the "second font" for missing letters. Every page made so far is thrown away, because each letter's
+// "draw it with the other font?" answer was decided with the old fallback and may now be wrong.
 void font_fallback(Font *f, Font *other) {
     f->fallback = other;
     for (int p = 0; p < PAGES; p++) {
@@ -53,6 +62,11 @@ Font *font_fallback_of(Font *f) { return f->fallback; }
 /* Is it a font at all? stb_truetype trusts the file completely, so anything else (a text file, a picture)
    would make it read past the end. This checks the shape before stb sees it: the tag, the table list, every
    table inside the file, and the tables stb needs. (A font damaged inside its tables can still fool it.) */
+// be32(): reads a 4-byte number stored "big end first", the way font files store numbers.
+// HOW looks_like_font() WORKS: refuse anything under 12 bytes -> if it's a collection ("ttcf"), look at its first
+// font -> the first 4 bytes must be one of the three font tags -> the table list must fit in the file ->
+// every table must fit in the file -> the tables stb needs (cmap, head, hhea, hmtx, and glyf or CFF) must exist.
+// Any "no" means it isn't loaded, so stb never reads past the end of a bad file.
 static uint32_t be32(const unsigned char *p) { return (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 | (uint32_t) p[2] << 8 | p[3]; }
 static bool looks_like_font(const unsigned char *d, long n) {
     if (n < 12) return false;
@@ -84,6 +98,8 @@ static bool looks_like_font(const unsigned char *d, long n) {
    or hostile font could still make it read out of bounds once drawn. So a new font is first tried in a child
    process: every character's glyph looked up, every glyph's outline read and drawn small. If the child crashes
    (or takes over 5 s), the font is refused and Needle goes on. Each font is tried once per run (by its bytes). */
+// tried_ok[]: fingerprints of fonts that already passed the test below, so each is tested only once.
+// fnv(): a quick fingerprint of the file's bytes (FNV-1a hash).
 static uint64_t tried_ok[64];
 static int tried_n = 0;
 static uint64_t fnv(const unsigned char *d, long n) {
@@ -91,6 +107,10 @@ static uint64_t fnv(const unsigned char *d, long n) {
     for (long i = 0; i < n; i++) { h ^= d[i]; h *= 1099511628211ULL; }
     return h;
 }
+// HOW survives() WORKS: already passed? yes -> fork a copy of Needle -> the copy (with a 5 s alarm) looks up every
+// letter up to 0x30000 and draws every glyph small; any strange answer -> exit 1; a crash or the alarm also
+// ends it -> Needle waits for the copy -> only a clean exit 0 counts as "safe", and its fingerprint is kept.
+// Needle waits here, so loading a big font can pause it (up to 5 s).
 static bool survives(const unsigned char *d, long n) {
     uint64_t h = fnv(d, n) ^ (uint64_t) n;
     for (int i = 0; i < tried_n; i++) if (tried_ok[i] == h) return true;
@@ -128,6 +148,9 @@ static bool survives(const unsigned char *d, long n) {
     return ok;
 }
 
+// HOW font_load() WORKS: refuse silly sizes (under 1 or over 1000 px, or not a number) -> read the whole file ->
+// check it (looks_like_font, then survives, then stb's own start-up); any failure frees everything, returns NULL ->
+// work out the scale for the asked pixel size, the ascent (top of line to the baseline) and the line height.
 Font *font_load(const char *path, float px) {
     if (!(px >= 1 && px <= 1000)) return NULL;                /* (also catches NaN) */
     FILE *f = fopen(path, "rb");
@@ -151,6 +174,7 @@ Font *font_load(const char *path, float px) {
     return font;
 }
 
+// Frees everything a font made: the glyphs by number, the HarfBuzz font, the glyphs by letter, the file.
 void font_free(Font *f) {
     if (!f) return;
     for (int p = 0; p < 256; p++) {
@@ -174,6 +198,10 @@ int font_height(Font *f) { return f->height; }
 int font_ascent(Font *f) { return f->ascent; }
 
 /* ------------------------------------------------------------------ one letter */
+// HOW glyph() WORKS: impossible letters become the "replacement" letter (U+FFFD) -> find its page (make it if
+// needed) -> if the letter isn't made yet: find it in the font; if the font lacks it (index 0), there's a
+// fallback, and it isn't a space/control letter, mark it "other"; then measure it and make its picture.
+// -> if marked "other", ask the fallback font for it instead (which can itself pass it on).
 static Glyph *glyph(Font *f, unsigned cp) {
     if (cp >= 0x110000) cp = 0xFFFD;
     Glyph **page = &f->pages[cp >> 8];
@@ -195,6 +223,9 @@ static Glyph *glyph(Font *f, unsigned cp) {
 }
 
 /* read one UTF-8 letter from s; moves s past it */
+// HOW next_letter() WORKS (UTF-8): the first byte says how many bytes the letter has: under 0x80 = 1,
+// 110xxxxx = 2, 1110xxxx = 3, 11110xxx = 4. Each following byte must look like 10xxxxxx and adds 6 bits.
+// A byte that breaks these rules gives U+FFFD (shown as a box) and reading goes on after it, never crashing.
 static unsigned next_letter(const unsigned char **s) {
     const unsigned char *p = *s;
     unsigned cp; int extra;
@@ -212,6 +243,9 @@ static unsigned next_letter(const unsigned char **s) {
 }
 
 /* ------------------------------------------------------------------ words */
+// Draws a line of words starting at (x, y), y being the top of the line. For each letter: find its glyph,
+// place it (ascent moves it down to the baseline), skip it if fully left/right of the clip, else blend each
+// pixel by how dark it is. Returns where the pen ended, so the next words can continue from there.
 int font_text(Font *f, const char *s, int x, int y, uint32_t color) {
     const unsigned char *p = (const unsigned char *) s;
     while (*p) {
@@ -228,6 +262,7 @@ int font_text(Font *f, const char *s, int x, int y, uint32_t color) {
     return x;
 }
 
+// How wide the words would be: the sum of every letter's advance. Must match font_text, or the cursor drifts.
 int font_width(Font *f, const char *s) {
     const unsigned char *p = (const unsigned char *) s;
     int w = 0;
@@ -236,6 +271,8 @@ int font_width(Font *f, const char *s) {
 }
 
 /* ------------------------------------------------------------------ shaping */
+// Like glyph(), but by the glyph's number inside the font (what shaping gives), with no fallback.
+// Numbers over 65535 become 0 (the "missing" glyph), because only 256 pages of 256 are kept.
 static Glyph *glyph_by_index(Font *f, unsigned index) {
     if (index > 65535) index = 0;
     Glyph **page = &f->by_index[index >> 8];
@@ -254,6 +291,7 @@ static Glyph *glyph_by_index(Font *f, unsigned index) {
 }
 
 /* draw glyphs by their numbers, each at (x + gx[i], y + gy[i]); y is the top of the line, as for font_text */
+// Draws already-shaped glyphs, each at its own offset (gx, gy) from (x, y). Same pixel loop as font_text.
 void font_glyphs(Font *f, const unsigned *index, const int *gx, const int *gy, int n, int x, int y, uint32_t color) {
     for (int k = 0; k < n; k++) {
         Glyph *g = glyph_by_index(f, index[k]);
@@ -267,6 +305,7 @@ void font_glyphs(Font *f, const unsigned *index, const int *gx, const int *gy, i
     }
 }
 
+// True only if Needle was built with HarfBuzz (the Makefile decides, with NEEDLE_HARFBUZZ).
 bool font_can_shape(void) {
 #ifdef NEEDLE_HARFBUZZ
     return true;
@@ -278,6 +317,11 @@ bool font_can_shape(void) {
 #ifdef NEEDLE_HARFBUZZ
 /* words → glyphs. Each: its number, the byte it came from (cluster, 0-based), where it goes (x, y from the
  * start, in pixels) and how far it moves the pen. direction/script/language may be NULL: then guessed. */
+// HOW font_shape() WORKS: make HarfBuzz's view of the font the first time -> put the words in a buffer -> set the
+// direction/script/language if given, guess the rest -> shape -> for every glyph out: its number, which byte it
+// came from, where to draw it (pen + offset, scaled from font units to pixels), how far it moves the pen.
+// y goes down on screen but up in fonts, so y numbers are flipped (the minus signs).
+// The caller must free *out.
 int font_shape(Font *f, const char *text, const char *direction, const char *script, const char *language, Shaped **out) {
     if (!f->hb) {
         hb_blob_t *blob = hb_blob_create((const char *) f->file, (unsigned) f->file_len, HB_MEMORY_MODE_READONLY, NULL, NULL);
@@ -312,6 +356,7 @@ int font_shape(Font *f, const char *text, const char *direction, const char *scr
     return (int) n;
 }
 #else
+// Without HarfBuzz: nothing to shape, -1 tells Lua "shaping isn't available".
 int font_shape(Font *f, const char *text, const char *direction, const char *script, const char *language, Shaped **out) {
     *out = NULL;
     return -1;

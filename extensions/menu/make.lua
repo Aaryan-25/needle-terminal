@@ -6,6 +6,9 @@ local make = {}
 
 local CODE = { lua = "init.lua", shell = "main.sh", python = "main.py" }
 
+-- HOW create() WORKS: refuse "needle", an existing folder or an existing extension name -> copy each file of the
+-- template folder into ~/.config/needle/extensions/<name>/, replacing every {{name}} with the name -> let Needle
+-- find it and turn it on -> return the path of its main code file (to open it).
 function make.create(template, name)
   if name == "needle" then return nil, "\"needle\" is Needle's own name" end
   local from = ext.file("templates/" .. template)
@@ -26,6 +29,8 @@ function make.create(template, name)
   return to .. "/" .. CODE[template]
 end
 
+-- ask(): asks for a name (letters, numbers, - and _ only), makes it, closes the menu, opens its code, and says
+-- whether it is on.
 function make.ask(template, menu)
   needle.ask { label = "Name for the new extension (letters, numbers, - and _): ", done = function(name)
     if name == "" then return end

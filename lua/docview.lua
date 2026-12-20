@@ -10,12 +10,15 @@
 --   "page.margin"       (view, doc) → pixels   space on the left (a line-numbers extension makes room here)
 --   "page.draw_margin"  (view, doc, l, x, y, w) draws in that space, once per line
 
+-- HOW THIS FILE FITS: start.lua makes needle.main = DocView:new(). views.lua lays it out and calls its draw,
+-- text, mouse and wheel. It changes the document only through doc.lua's functions (so every hook sees it).
 local touch = require "touch"
 local Doc = require "doc"
 
 local DocView = needle.View:extend()
 DocView.name = "page"
 
+-- init(): a page shows one document; `top` = first visible line, `left` = how far it's scrolled sideways.
 function DocView:init(doc)
   self.doc = doc or Doc.new()
   self.top = 1               -- the first line on the screen
@@ -24,6 +27,8 @@ end
 
 -- ------------------------------------------------------------------ measuring
 -- tabs become spaces up to the next tab stop
+-- HOW expand() WORKS: no tab -> unchanged. Else walk the letters counting columns; a tab becomes enough spaces
+-- to reach the next multiple of tab_width (so columns line up), any other letter counts as one column.
 function DocView.expand(s)
   if not s:find("\t", 1, true) then return s end
   local tw, col, out = needle.look.tab_width, 0, {}
@@ -36,6 +41,8 @@ function DocView.expand(s)
   return table.concat(out)
 end
 
+-- line_h(): a line's height = the font's + 2 px. rows(): how many whole lines fit (minus one, for breathing room).
+-- measure()/x_of(): how many pixels from the start of the text to byte c (tabs expanded first).
 function DocView:line_h() return needle.look.font:height() + 2 end
 -- DocView.measure(view, line_text, c): how wide the line's first c-1 bytes are drawn. An extension that draws lines
 -- differently (joined letters, other fonts) replaces DocView.measure so the cursor and clicks stay right.
@@ -45,6 +52,10 @@ function DocView:x_of(l, c) return DocView.measure(self, self.doc.lines[l], c) e
 function DocView:rows() return math.max(1, math.floor((self.h or 600) / self:line_h()) - 1) end
 
 -- the line and byte under a point on the screen
+-- HOW spot() WORKS (a click -> line and byte): the line from the height (kept inside the document). Then the
+-- column: walk the letters adding their widths; stop at the first letter whose MIDDLE is past the click, so a
+-- click on a letter's left half puts the cursor before it, on its right half after it.
+-- If an extension replaced measure(), it is asked letter by letter instead (slower but always right).
 function DocView:spot(px, py)
   local doc = self.doc
   local l = math.max(1, math.min(#doc.lines, self.top + math.floor((py - self.y - 6) / self:line_h())))
@@ -73,6 +84,8 @@ function DocView:spot(px, py)
 end
 
 -- scroll so the cursor can be seen
+-- show_cursor(): scroll up/down so the cursor's line is on screen, and sideways (with 40 px to spare) so its
+-- column is too.
 function DocView:show_cursor()
   local doc, rows = self.doc, self:rows()
   if doc.l < self.top then self.top = doc.l end
@@ -83,6 +96,8 @@ function DocView:show_cursor()
 end
 
 -- ------------------------------------------------------------------ drawing
+-- The four drawing touch points with Needle's own plain defaults: a 12 px margin, nothing in it,
+-- each line in the text colour, and a 2 px wide cursor.
 touch.action("page.margin", "How much room the page leaves on its left (for line numbers and such).", function(view, doc)
   return 12
 end, { args = "view, doc", answer = "pixels" })
@@ -95,6 +110,10 @@ touch.action("page.draw_cursor", "Draws the cursor.", function(view, doc, x, y, 
   nc.rect(x, y, 2, h, needle.look.cursor)
 end, { args = "view, doc, x, y, h" })
 
+-- HOW draw() WORKS: ask how wide the margin is -> for each line that fits on screen (from `top`): draw the
+-- selection's background (from c1 on its first line, to c2 on its last, whole lines in between, plus a space
+-- to show the line break) -> clip to the text area and draw the line -> unclip and draw the margin ->
+-- if this line has the cursor and this page has the keyboard, draw the cursor.
 function DocView:draw(x, y, w, h)
   local doc, lh, font = self.doc, self:line_h(), needle.look.font
   local margin = touch.call("page.margin", self, doc) or 12
@@ -120,8 +139,11 @@ function DocView:draw(x, y, w, h)
 end
 
 -- ------------------------------------------------------------------ typing and the mouse
+-- Typed letters: insert them, keep the cursor in sight.
 function DocView:text(t) self.doc:insert(t); self:show_cursor() end
 
+-- Only the left button. Press: put the cursor there (Shift held: select up to there) and start dragging.
+-- Move while dragging: select. Let go: stop dragging. The pointer becomes the text "I-beam".
 function DocView:mouse(kind, x, y, button, clicks)
   if button and button ~= 1 then return end
   if kind == "down" then
@@ -138,6 +160,8 @@ function DocView:mouse(kind, x, y, button, clicks)
   nc.redraw()
 end
 
+-- Wheel: 3 lines per notch. Fractions (smooth touchpads) are saved up in wheel_y until they make a whole line.
+-- Sideways: 30 px per notch.
 function DocView:wheel(dx, dy)
   self.wheel_y = (self.wheel_y or 0) + dy * 3
   local lines = self.wheel_y >= 0 and math.floor(self.wheel_y) or math.ceil(self.wheel_y)
@@ -150,6 +174,10 @@ end
 -- ------------------------------------------------------------------ the notepad's commands and keys
 -- DocView.command(name, about, "key key …", fn(view, doc, …)): a command for the page with keys. It only runs
 -- when a page has the keyboard (not while asking or with the menu open), and keeps the cursor in sight after.
+-- page(): the view with the keyboard, if it shows a document. on_page(): page commands run only then, and
+-- only when no menu is open and nothing is being asked.
+-- DocView.command(): makes a command that runs fn(view, doc), then keeps the cursor in sight and redraws;
+-- `keys` is a space-separated list of keys bound to it.
 local function page() return needle.focus and needle.focus.doc and needle.focus end
 local function on_page() return page() ~= nil and not needle.views.top() and not needle.line.asking end
 function DocView.command(name, about, keys, fn)
@@ -164,6 +192,8 @@ end
 local cmd = DocView.command
 
 -- moves, and the same with Shift to select (an extension adds its own the same way: see word-editing)
+-- move_commands(): for each move, two commands: "move:x" on its key, and "select:x" on the same key with
+-- Shift added (ctrl+home -> ctrl+shift+home; left -> shift+left).
 function DocView.move_commands(how, key)
   cmd("move:" .. how, "Moves the cursor (" .. how .. ").", key, function(v, d) d:move(how, false) end)
   cmd("select:" .. how, "Selects while moving (" .. how .. ").", key:gsub("^ctrl%+", "ctrl+shift+"):gsub("^(%a+)$", "shift+%1"),
@@ -173,6 +203,8 @@ for _, m in ipairs { { "left", "left" }, { "right", "right" }, { "up", "up" }, {
                      { "end", "end" }, { "start", "ctrl+home" }, { "end-of-doc", "ctrl+end" } } do
   DocView.move_commands(m[1], m[2])
 end
+-- The rest of the notepad: page up/down (moves the cursor AND the view by a screenful), select all, delete,
+-- new line, tab, undo/redo, copy/cut/paste (pasted Windows line breaks become plain ones).
 cmd("move:page-up", "One screen up.", "pageup", function(v, d) d:move("page-up", false, v:rows()); v.top = math.max(1, v.top - v:rows()) end)
 cmd("move:page-down", "One screen down.", "pagedown", function(v, d) d:move("page-down", false, v:rows()); v.top = math.min(#d.lines, v.top + v:rows()) end)
 cmd("select:all", "Selects everything.", "ctrl+a", function(v, d) d:select_all() end)

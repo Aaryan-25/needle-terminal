@@ -4,6 +4,8 @@
 --   Enter with a part of a name runs the best match. Recent ones are kept in data/command-palette/recent.txt.
 
 local ext = ...
+-- recent: the last 20 commands run, newest first, read from recent.txt at start.
+-- remember(): move this name to the front (removing an older copy), keep 20, write the file again.
 local file = nc.config_dir .. "/data/command-palette/recent.txt"
 local recent = {}
 do
@@ -20,6 +22,9 @@ local function remember(name)
 end
 
 -- how well `t` matches a command: nil (not at all) or a score, higher is better
+-- HOW score() WORKS (higher = better match): exact name 1000; the typed text inside the name 500 minus where it
+-- starts; the typed letters appear in the name in order ("ofl" in "open-folder") 300 minus the gaps between them;
+-- found in the description 100; otherwise no match (nil).
 local function score(t, c)
   if t == "" then return 0 end
   local name, lt = c.name:lower(), t:lower()
@@ -36,6 +41,8 @@ local function score(t, c)
   if (c.about or ""):lower():find(lt, 1, true) then return 100 end   -- words from what it does
 end
 
+-- candidates(): every command that could run when the palette opened (not itself, not the ask: ones) that matches,
+-- with a bonus for recently used ones, best first (ties: A-Z).
 local ready = {}                                       -- what could run when the palette opened
 local function candidates(t)
   local rank = {}
@@ -50,6 +57,8 @@ local function candidates(t)
   return out
 end
 
+-- HOW IT WORKS: note which commands can run right now (before the question opens, since asking changes that), ask
+-- with live suggestions; on Enter: an exact name runs; otherwise the best match runs; remember it, show its key.
 needle.command("run-command", "Runs any command by its name.", function()
   ready = {}
   for n, c in pairs(needle.commands.list) do if needle.commands.ready(c) then ready[n] = true end end

@@ -4,11 +4,14 @@
 -- They come from settings ("look.font_size", "look.text" …), so changing a setting changes the look at once.
 -- An extension can also just write needle.look.text = "#33ff66".
 
+-- HOW THIS FILE FITS: start.lua loads this right after settings, and calls look.apply() once. Every view
+-- reads needle.look.font and the colours when drawing. A change to any "look." setting runs apply() again.
 local settings = require "settings"
 local touch = require "touch"
 
 local look = {}
 
+-- The look's settings with their defaults, descriptions and kinds (the settings screen lists these).
 settings.define("look.font", "", "A TTF file to write with. Empty: fonts/needle.ttf, else your system's monospace font.", "file")
 settings.define("look.font_size", 17, "How big the letters are, in pixels.", "whole number 4 to 300")
 settings.define("look.background", "#000000", "The paper.")
@@ -20,6 +23,9 @@ settings.define("look.line_background", "#101010", "Behind the bottom line.")
 settings.define("look.tab_width", 4, "How many spaces a tab looks like.", "whole number 1 to 16")
 
 -- the first font that exists: the setting, fonts/needle.ttf, the system's monospace, then common places
+-- HOW find_font() WORKS: a list of candidates in order: your look.font setting -> fonts/needle.ttf ->
+-- what fontconfig (fc-match) calls "monospace" -> four usual DejaVu/Liberation places. The first one that
+-- nc.font can load wins. None -> an error (Needle can't draw letters without a font).
 local function find_font()
   local want = tostring(settings.get("look.font") or "")
   local tries = { want ~= "" and want or nil, nc.data_dir .. "/fonts/needle.ttf" }
@@ -39,6 +45,7 @@ local function find_font()
 end
 
 -- a setting typed wrong (font_size = big) never stops Needle: the default is used, and the journal says so
+-- number_setting(): the setting as a number kept between low and high; not a number -> the default, and a note.
 local function number_setting(name, default, low, high)
   local v = tonumber(settings.get(name))
   if not v then
@@ -48,6 +55,8 @@ local function number_setting(name, default, low, high)
   return math.max(low, math.min(high, v))
 end
 
+-- apply(): size first (the font needs it) -> load the font (an error stops start-up with its message) ->
+-- copy the colours -> tab width -> redraw.
 function look.apply()
   look.size = number_setting("look.font_size", 17, 4, 300)
   local ok, font, file = pcall(find_font)

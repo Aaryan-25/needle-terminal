@@ -10,17 +10,23 @@
 -- What's missing is said on the bottom line ("install poppler for PDFs"), never a crash. Converted pages are kept
 -- in ~/.config/needle/data/media for a while.
 
+-- HOW THIS FILE FITS: replaces the "open" touch point (basics.lua): for picture/PDF/document/audio-video endings it
+-- does its own thing; everything else goes to the usual open. Pictures show in a panel (panels extension).
 local ext = ...
 local cache = nc.config_dir .. "/data/media"
 local PICTURES = { png = 1, jpg = 1, jpeg = 1, gif = 1, bmp = 1, tga = 1, psd = 1, pgm = 1, ppm = 1, pnm = 1 }
 local DOCS = { docx = 1, odt = 1, rtf = 1, epub = 1 }
 local PLAYED = { mp3 = 1, wav = 1, ogg = 1, flac = 1, m4a = 1, opus = 1, mp4 = 1, mkv = 1, webm = 1, avi = 1, mov = 1 }
 
+-- ending(): the file ending in small letters. has(): is a program installed (asks the shell)? quote(): wraps text in
+-- single quotes for the shell (a ' inside becomes '\'' ), so file names with spaces or quotes are safe.
 local function ending(path) return (path:match("%.([%w]+)$") or ""):lower() end
 local function has(program) return os.execute("command -v " .. program .. " >/dev/null 2>&1") == true end
 local function quote(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
 
 -- ------------------------------------------------------------------ the picture view (zoom, pan, pages)
+-- THE PICTURE VIEW: pages = a list of pictures (or file paths, loaded only when first shown: picture() swaps the path
+-- for the loaded picture, or false if it can't be loaded). zoom nil = "fit"; dx, dy = how far it was dragged.
 local Pic = needle.View:extend()
 Pic.name = "picture"
 function Pic:init(pages, title) self.pages, self.page, self.zoom, self.dx, self.dy, self.title = pages, 1, nil, 0, 0, title end
@@ -34,6 +40,8 @@ function Pic:picture()
   end
   return p
 end
+-- Pic:draw(): fit = the scale that makes it fit (never bigger than 100%); draw it centred plus the drag offset; a
+-- bottom bar with its size, zoom and page.
 function Pic:draw(x, y, w, h)
   local font, look = needle.look.font, needle.look
   nc.rect(x, y, w, h, look.background)
@@ -48,6 +56,8 @@ function Pic:draw(x, y, w, h)
   nc.rect(x, y + h - 22, w, 22, look.line_background)
   font:text(info, x + 8, y + h - 20, look.dim)
 end
+-- Dragging moves the picture. The wheel zooms (one picture, or with Ctrl) or turns pages (a PDF).
+-- zoom_by(): multiply the zoom, kept between 5% and 1600%.
 function Pic:mouse(kind, mx, my, button)
   if kind == "down" then self.drag = { mx, my, self.dx, self.dy }
   elseif kind == "move" and self.drag then self.dx, self.dy = self.drag[3] + mx - self.drag[1], self.drag[4] + my - self.drag[2]; nc.redraw()
@@ -64,6 +74,8 @@ function Pic:zoom_by(f)
   self.zoom = math.max(0.05, math.min(16, (self.zoom or fit) * f))
   nc.redraw()
 end
+-- turn(): one picture from a folder -> load the next/previous picture file in that folder (A-Z, wrapping round);
+-- a PDF -> the next/previous page.
 function Pic:turn(by)
   if #self.pages == 1 and self.path then               -- one picture: the next one in its folder
     local dir, name = self.path:match("^(.*)/([^/]+)$")
@@ -95,6 +107,7 @@ local function show_pictures(pages, title, path)
   return v
 end
 
+-- These keys only work while a picture view has the keyboard (so + - 0 arrows are normal keys elsewhere).
 local function in_picture() return needle.focus and getmetatable(needle.focus) == Pic and not needle.line.asking and not needle.views.top() end
 local function pcmd(name, about, keys, fn)
   needle.command("media:" .. name, about, function() fn(needle.focus); nc.redraw() end, in_picture)
@@ -108,6 +121,10 @@ pcmd("previous-page", "The page before (or the picture before, in its folder).",
 
 -- ------------------------------------------------------------------ converting
 -- run a command (through the shell), waiting at most `seconds`: → true, or false + its complaint
+-- run(): runs a shell command and WAITS for it (Needle is frozen meanwhile, up to `seconds`). true, or false + its first
+-- error line.
+-- text_page(): shows text as a new (unsaved) page whose name ends in "(as text)".
+-- folder_for(): a cache folder per file AND its last-change time, so a changed file is converted again.
 local function run(cmd, seconds)
   local p = nc.run({ "sh", "-c", cmd })
   if not p then return false, "couldn't start" end
@@ -142,6 +159,8 @@ local function folder_for(path)
   return dir
 end
 
+-- open_pdf(): with pdftoppm: convert the pages to PNGs once (kept in the cache), then show them as pages. Else with
+-- pdftotext: its words on a page. Else say what to install. open_doc(): pandoc turns docx/odt/rtf/epub into plain text.
 local function open_pdf(path)
   local name = path:match("[^/]+$")
   if has("pdftoppm") then
@@ -180,6 +199,9 @@ local function open_doc(path)
 end
 
 -- ------------------------------------------------------------------ open
+-- HOW THE "open" REPLACEMENT WORKS: by ending (and only if the file exists): picture -> panel; pdf -> open_pdf;
+-- document -> open_doc; audio/video -> hand it to xdg-open (your system's player). Anything else -> the usual open.
+-- These answer nil (no document), because nothing was opened on the page.
 needle.replace("open", function(original, path)
   local e = ending(path)
   if PICTURES[e] and nc.info(path) then

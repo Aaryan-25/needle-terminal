@@ -7,6 +7,8 @@
 -- Programs get 10 seconds (live.seconds).
 
 local ext = ...
+-- One setting per file ending: the command that "makes" it. {file}, {out}, {w}, {h}, {bin} are filled in later.
+-- out_dir: where pictures and the typing copy go (its own data folder).
 local DEFAULTS = {
   py = "python3 {file}", js = "node {file}", sh = "sh {file}", lua = "lua {file}", rb = "ruby {file}",
   c = "cc -o {bin} {file} && {bin}", go = "go run {file}",
@@ -17,6 +19,8 @@ local out_dir = nc.config_dir .. "/data/live"
 nc.make_folder(out_dir)
 
 -- ------------------------------------------------------------------ the view
+-- THE VIEW: one line saying what it's doing, then either a picture (shrunk to fit, never enlarged) or the program's
+-- printed lines (the wheel scrolls them).
 local Live = needle.View:extend()
 Live.name = "live"
 local view = Live:new()
@@ -45,6 +49,10 @@ function Live:wheel(dx, dy) view.scroll = math.max(0, (view.scroll or 0) - math.
 
 -- ------------------------------------------------------------------ making it
 local job                                              -- the program running now (one at a time)
+-- HOW make() WORKS: the page needs a file (for its ending and folder) -> find the command for its ending (its own
+-- settings' names are skipped) -> stop a job still running (one at a time) -> a fresh picture name -> while typing,
+-- write the page's current words to a copy instead of using your file -> fill in the {…} parts, each quoted for
+-- the shell -> start it in the file's folder -> remember the job. It does NOT wait: the timer below watches it.
 local function make(doc, unsaved)
   if not doc or not doc.path then view.state = "this page has no file yet: save it first"; nc.redraw() return end
   local e = (doc.path:match("%.([%w]+)$") or ""):lower()
@@ -72,6 +80,9 @@ local function make(doc, unsaved)
   nc.redraw()
 end
 
+-- HOW THE WATCHER WORKS (10 times a second): collect output and errors; still running and within the time limit ->
+-- wait. Otherwise stop it, then show the picture (if the command makes one and it exists; the file is deleted after
+-- loading) or the printed lines, and a status line with the time taken and any error code.
 needle.every(0.1, function()                           -- watching the running job (Needle never waits for it)
   if not job then return end
   local o = job.p:read(); if o then job.text[#job.text + 1] = o end
@@ -95,6 +106,10 @@ needle.every(0.1, function()                           -- watching the running j
 end)
 
 -- ------------------------------------------------------------------ when
+-- start(): remember which document to follow, make (or show) the "live" panel (from the panels extension, which
+-- this one needs), keep the keyboard on the page, and make it now.
+-- After each save of that document -> make again. While typing (if live.while_typing): each change restarts a
+-- short timer; when you pause for live.pause seconds, it makes from the unsaved words.
 local following                                        -- the document the live view follows
 local function start(doc)
   following = doc

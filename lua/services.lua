@@ -10,6 +10,9 @@
 --   needle.task(fn [, {done=, failed=}]) → task   background work, in small pieces between frames (below)
 -- Each belongs to the extension that asked (touch.owner), runs as it (errors are its errors), and goes when it's off.
 
+-- HOW THIS FILE FITS: start.lua puts these in `needle` (needle.later, needle.every, needle.watch, needle.task,
+-- needle.glass, needle.animate). Each thing made remembers touch.owner, so extensions.lua's clean() can call
+-- remove_owner() and nothing an extension started is left running. All the work happens on the "tick" signal.
 local touch = require "touch"
 local journal = require "journal"
 
@@ -18,8 +21,11 @@ local services = { timers = {}, watches = {}, animating = {}, layers = {} }
 -- ------------------------------------------------------------------ timers
 local Timer = {}
 Timer.__index = Timer
+-- stop() only marks the timer; the tick handler removes it later (removing during the loop would skip one).
 function Timer:stop() self.stopped = true end
 
+-- HOW add_timer() WORKS: the time must be a number of at least 0 (repeating ones at least 0.01 s) ->
+-- make the timer with when it is due (`at`) and who owns it -> add it -> ask start.lua to wake by then.
 local function add_timer(seconds, fn, again)
   assert(type(fn) == "function", "needle.later / needle.every: the second thing must be a function")
   seconds = math.max(0, tonumber(seconds) or 0)
@@ -32,6 +38,10 @@ end
 function services.later(seconds, fn) return add_timer(seconds, fn, false) end
 function services.every(seconds, fn) return add_timer(seconds, fn, true) end
 
+-- HOW THE TIMER TICK WORKS: 1. walk the timers backwards: stopped ones are removed; due ones are collected;
+-- a repeating one gets its next time (never in the past, so a slow tick doesn't cause a burst of catch-up calls),
+-- a one-off one is removed. 2. run the due ones (oldest first), each as its owner, guarded.
+-- 3. find the next due time and ask to be woken then.
 touch.on("tick", function(now)
   local due = {}
   for i = #services.timers, 1, -1 do
@@ -61,6 +71,10 @@ local SLICE = 0.006                                     -- how long one piece ma
 local Task = {}
 Task.__index = Task
 function Task:stop() self.running = false end
+-- HOW task() WORKS: the work runs in a coroutine (a function that can pause in the middle and continue later).
+-- api.pause(): only pauses if this piece has already used its 6 ms. api.sleep(): sets when to wake, pauses.
+-- api.run(): (not for power: limited) starts a program, then collects its output, pausing 10 ms each round,
+-- until it ends; returns output, errors, exit code.
 function services.task(fn, how)
   assert(type(fn) == "function", "needle.task(function(task) … end)")
   how = how or {}
@@ -86,6 +100,8 @@ function services.task(fn, how)
   needle.wake_in(0)
   return t
 end
+-- step(): run one piece of a task. A watchdog stops a piece that runs 2 s without pausing.
+-- An error -> the task ends, the journal and `failed` are told. Finished -> `done` gets its answers.
 local function step(t)
   local deadline = nc.time() + touch.limit
   t.slice_start = nc.time()
@@ -102,6 +118,8 @@ local function step(t)
     if t.done then touch.guard(t.owner, t.done, table.unpack(r, 2, r.n)) end
   end
 end
+-- HOW THE TASK TICK WORKS: tasks get at most ~12 ms per tick in total. Walk them backwards: finished ones are
+-- removed; a task whose wake time has come runs one piece (as its owner). Then ask to be woken for the next one.
 touch.on("tick", function(now)
   if #services.tasks == 0 then return end
   local stop_at = nc.time() + 0.012                     -- at most ~12 ms of tasks per tick: the screen stays smooth
@@ -124,6 +142,8 @@ end)
 -- ------------------------------------------------------------------ watching files
 local Watch = {}
 Watch.__index = Watch
+-- Stops one watch. If another watch (another extension) still uses the same Linux watch number, Linux keeps
+-- watching; only the last one to stop really unwatches. Then it's removed from the list.
 function Watch:stop()
   if self.stopped then return end
   self.stopped = true
@@ -133,6 +153,8 @@ function Watch:stop()
   for i, w in ipairs(services.watches) do if w == self then table.remove(services.watches, i) break end end
 end
 
+-- services.watch(): ask C (nc.watch) for a watch, and remember it with its owner.
+-- Every tick (only if any watches exist), the news from C is sent out as the "file.changed" signal.
 function services.watch(path)
   local id, why = nc.watch(path)
   if not id then return nil, why end
@@ -150,6 +172,9 @@ end)
 -- needle.glass(shader [, order [, part]]): an extension's layer; with `part` ("burn", "screen" …) it can have
 -- several, each its own pass (one's output is the next one's u_screen). needle.glass(nil [, nil, part]) removes one;
 -- needle.glass(nil) removes all of its layers.
+-- HOW glass() WORKS: each extension's layers are named after it ("crt", or "crt:burn" for a part).
+-- No shader -> remove that part, or (no part) all of this extension's layers. Otherwise add/replace the layer
+-- through C; it is remembered only if it worked.
 function services.glass(shader, order, part)
   local owner = touch.owner
   services.layers[owner] = services.layers[owner] or {}
@@ -170,6 +195,8 @@ end
 -- ------------------------------------------------------------------ animating
 -- needle.animate(true): the page is drawn every frame; needle.animate("glass"): only the glass moves (cheaper);
 -- needle.animate(false): stop. Frames come while anyone wants them; drawing the page wins over glass-only.
+-- frames(): one answer for main.c from everyone's wish: anyone wanting full frames -> true; else anyone
+-- wanting glass-only -> "glass"; else false. animate(): records this extension's wish and recalculates.
 local function frames()
   local mode = false
   for _, how in pairs(services.animating) do
@@ -183,6 +210,7 @@ function services.animate(on)
 end
 
 -- ------------------------------------------------------------------ taking it all back
+-- Takes back everything one extension had here: timers, tasks, watches, glass layers, animation.
 function services.remove_owner(owner)
   for _, t in ipairs(services.timers) do if t.owner == owner then t.stopped = true end end
   for _, t in ipairs(services.tasks) do if t.owner == owner then t.running = false end end
@@ -195,6 +223,7 @@ function services.remove_owner(owner)
 end
 
 -- what an extension has (for the menu)
+-- What one extension has right now, counted, for the extension manager.
 function services.of(owner)
   local n = { timers = 0, watches = {}, glass = services.layers[owner] and true or false, animating = services.animating[owner] and true or false }
   for _, t in ipairs(services.timers) do if t.owner == owner and not t.stopped then n.timers = n.timers + 1 end end

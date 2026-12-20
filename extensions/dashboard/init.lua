@@ -9,12 +9,16 @@
 
 local ext = ...
 
+-- HOW THIS FILE FITS: a full-screen overlay view. Other extensions (crt, ...) add entries with needle.dashboard.add.
+-- It remembers recent files by hooking "open" and "doc.save".
 local data = nc.config_dir .. "/data/dashboard"
 local recent_file = data .. "/recent.txt"
 local dash = { extra = {} }
 needle.dashboard = dash
 
 -- ------------------------------------------------------------------ recent files
+-- recent: up to 8 recent files, newest first. remember(): move the file (by its real path) to the front, keep 8, save.
+-- ago(): "how long ago" in words.
 local recent = {}
 do
   local f = io.open(recent_file, "r")
@@ -47,11 +51,13 @@ D.name = "dashboard"
 local view = D:new()
 view.pick = 1
 
+-- has(): does a command exist (its extension is on)? close_then(fn): an action that first closes the dashboard.
 local function has(cmd) return needle.commands.list[cmd] ~= nil end
 local function close_then(fn) return function() needle.close_overlay(view); fn() end end
 
 -- one key to learn, chosen when it opens: a command that works anywhere and has a key
 local tip
+-- choose_tip(): picks one random command that works anywhere and has a key, to teach it (its first key, capitalised).
 local function choose_tip()
   local pool = {}
   for name, c in pairs(needle.commands.list) do
@@ -66,6 +72,9 @@ local function choose_tip()
 end
 
 -- every entry, in its section; numbers go to the ones that aren't recent files
+-- HOW entries() WORKS: builds the list every time (so it's always current): ATTENTION (failed extensions) first, then
+-- START, CONTINUE (recent files), OPTIONS, LEARN, other extensions' entries, QUIT. Only entries whose extension is on are
+-- included. The first 9 entries that aren't recent files or warnings get the numbers 1-9.
 local function entries()
   local out = {}
   local function add(section, e) e.section = section; out[#out + 1] = e end
@@ -102,6 +111,7 @@ local function entries()
   return out
 end
 
+-- dash.add(): another extension's entry, owned by it; removed again when that extension is turned off.
 function dash.add(e)
   assert(type(e) == "table" and e.title and type(e.run) == "function", "needle.dashboard.add{ title =, run = function() end }")
   e.owner = needle.touch.owner
@@ -113,6 +123,8 @@ end)
 
 -- ------------------------------------------------------------------ the look
 local SCREENS = { amber = "#ffb000", green = "#33ff66", cyan = "#33e0ff", white = "#f0f0f0" }
+-- colours(): the main colour from the dashboard.colour setting ("look" = the text colour, a named screen, or a colour),
+-- made 7 letters long (#rgb is widened), plus see-through versions for dim and faint.
 local function colours()
   local c = tostring(ext.get("colour"))
   local main = c == "look" and needle.look.text or SCREENS[c] or c
@@ -128,6 +140,9 @@ local LETTERS = {
   D = { "####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####." },
   L = { "#....", "#....", "#....", "#....", "#....", "#....", "#####" },
 }
+-- pixel_word(): draws big letters from the 5x7 patterns above: one small square for every "#".
+-- STARS: a fixed list made by a tiny repeatable random-number formula, so the sky looks the same every time.
+-- blink_on(): true half the time (when blinking is on), so things can flash.
 local function pixel_word(word, x, y, p, colour)
   for i = 1, #word do
     local g = LETTERS[word:sub(i, i)]
@@ -150,6 +165,9 @@ end
 
 local function blink_on(rate) return not ext.get("blink") or math.floor(nc.time() * (rate or 2)) % 2 == 0 end
 
+-- D:draw(): the arcade-style screen: background, drifting stars, the big NEEDLE title, the entries by section (the
+-- chosen one highlighted and blinking), each with its key on the right, the tip, and optional scanlines. Where each
+-- entry was drawn is kept (spots) for the mouse.
 function D:draw(x, y, w, h)
   local font, look = needle.look.font, needle.look
   local bright, dim, faint = colours()
@@ -251,6 +269,7 @@ function D:draw(x, y, w, h)
   end
 end
 
+-- Moving over an entry chooses it; pressing does it.
 function D:mouse(kind, mx, my, button, clicks)
   for _, s in ipairs(self.spots or {}) do
     if my >= s.y1 and my < s.y2 then
@@ -262,6 +281,10 @@ function D:mouse(kind, mx, my, button, clicks)
 end
 
 -- ------------------------------------------------------------------ opening, closing, keys
+-- open_it(): choose a tip, start on the first normal entry, show it, and animate only if stars or blinking are on.
+-- Opening a file closes it. Its keys (arrows, Enter, Space, 1-9, Escape) only work while it's the top overlay.
+-- Each tick, if it isn't showing any more, stop animating (so it costs nothing when closed).
+-- At start, it opens if dashboard.at_start is on and no file was given (never in tests or --check).
 local function animating() return ext.get("stars") or ext.get("blink") end
 local function open_it()
   view.pick = 1

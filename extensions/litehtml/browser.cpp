@@ -44,11 +44,16 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+// HOW THIS FILE FITS: built and started by run.sh; a program extension, so it talks to Needle only through the bridge's
+// lines (stdin/stdout). Needle shows what it draws as a picture in a panel called "page". litehtml calls this file's
+// Browser class back for everything it can't do itself (fonts, measuring words, drawing, fetching pictures).
 using namespace litehtml;
 using std::string;
 using std::vector;
 
 // ------------------------------------------------------------------ talking to Needle (the bridge)
+// escape()/decode(): the bridge's word format (\\ \t \n; a stray \r is dropped). send(): one line, flushed at once.
+// journal(): a line in Needle's journal. say(): words on Needle's bottom line.
 static string escape(const string& s)
 {
     string o;
@@ -92,6 +97,9 @@ static void say(const string& what) { send({"say", what}); }
 static string inbuf;
 static bool   input_closed = false;
 static std::deque<string> waiting_lines;   // lines read while waiting for a reply, handled later
+// read_more(): wait up to timeout_ms (-1 = forever) for Needle to send something, and add it to inbuf. Reading the raw
+// input (not C's stdio) means poll() always knows truly whether something is waiting.
+// next_line(): first any line saved while waiting for a reply, else the next whole line in inbuf (reading more if needed).
 static bool read_more(int timeout_ms)
 {
     pollfd p = {0, POLLIN, 0};
@@ -113,6 +121,8 @@ static bool next_line(string& line, int timeout_ms)
     }
 }
 // call <id> <what> <args…> and wait for its reply (other lines wait their turn)
+// call(): sends "call <id> ..." and WAITS for "reply <id> ...", saving other lines for later. Returns the reply's words
+// ("ok", answers...) or "error ...".  setting(): one of its settings, or the fallback if it's empty.
 static int call_id = 0;
 static vector<string> call(vector<string> words)
 {
@@ -143,6 +153,8 @@ static string setting(const string& name, const string& fallback)
 
 // ------------------------------------------------------------------ running a program (curl, fc-match)
 // Arguments go straight to the program (no shell), so a web page can't sneak commands in.
+// HOW run() WORKS: start a program (curl or fc-match) with a pipe for its output, WITHOUT a shell (so nothing in a web
+// address can be treated as a command), read all it prints, wait for it to end, return its exit code.
 static int run(const vector<string>& args, string& out)
 {
     int fds[2];
@@ -172,6 +184,7 @@ static int run(const vector<string>& args, string& out)
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+// read_file(): a whole file into a string. bookmarks(): bookmarks.txt lines "address<TAB>title".
 static string read_file(const string& path)
 {
     std::ifstream f(path, std::ios::binary);
@@ -200,6 +213,7 @@ static vector<std::pair<string, string>> bookmarks()
 }
 
 // ------------------------------------------------------------------ settings (read again for every page)
+// cfg: the settings, read from Needle once (read_settings), then updated by "setting" lines.
 struct Settings
 {
     bool pictures  = true;
@@ -221,6 +235,9 @@ static void read_settings()
 }
 
 // ------------------------------------------------------------------ fetching (every fetch goes in the journal)
+// scratch: its own temporary folder for fetched files and pictures. fetches: a counter for unique file names.
+// Fetched: the result of one fetch: ok, the bytes, their type, the final address (after redirects), why it failed.
+// decode_base64()/percent_decode(): for data: addresses and %xx in addresses.
 static string scratch;   // our folder (in NEEDLE_DATA): fetched files and the pictures we send
 static int    fetches = 0;
 
@@ -260,6 +277,10 @@ static string percent_decode(const string& in)
     return out;
 }
 
+// HOW fetch() WORKS: by the address's scheme: data: -> decode it (no connection); file: -> read the file (no connection);
+// http/https -> run curl with strict limits (redirects, time, 32 MB, only http/https, no other protocols) into a file,
+// and curl's --write-out line tells the status, type, final address, connections, redirects and server address, which
+// all go into ONE journal line, so you can see every connection made. A 400+ answer still shows its error page.
 static Fetched fetch(const string& address)
 {
     Fetched f;
@@ -323,6 +344,10 @@ static Fetched fetch(const string& address)
 }
 
 // a web page may not reach files on this computer (only a page that is itself a file may)
+// scheme_is(): does the address start with "scheme:" (any capitals)?
+// may_load(): a page may load file: things only if it is itself a file (a web page can't read your files).
+// file_address(): a path as a file:// address, with % # ? space and control letters written as %xx.
+// resolve_url(): a link relative to the page ("../x.png") made into a full address (litehtml's own helper).
 static bool scheme_is(const string& a, const char* scheme)
 {
     size_t n = strlen(scheme);
@@ -368,6 +393,9 @@ static string resolve_url(const string& base, const string& ref)
 
 // ------------------------------------------------------------------ fonts (found with fc-match, TrueType only)
 // canvas_ity reads TrueType (.ttf) outlines, so fc-match is asked for TrueType fonts.
+// FONTS: canvas_ity draws only TrueType files. FontFile holds one font file's bytes and its measurements, read from the
+// font's tables (head: units per em; hhea: ascent, descent, gap; OS/2: x-height). s16/u16 read big-endian numbers safely
+// (0 past the end); table() finds a table's position by its 4-letter tag.
 struct FontFile
 {
     string          path;
@@ -392,6 +420,7 @@ static size_t table(const vector<uint8_t>& d, const char* tag)
     return 0;
 }
 
+// load_font_file(): each file is loaded once (a failure is remembered as nullptr too).
 static FontFile* load_font_file(const string& path)
 {
     auto it = font_files.find(path);
@@ -413,6 +442,8 @@ static FontFile* load_font_file(const string& path)
     return p;
 }
 
+// find_font(): a page's font name is cleaned to letters/digits/space/- (so it can't pass options to fc-match), unknown
+// "system" names become sans-serif, then fc-match finds a TrueType file (bold/italic if asked). Answers are remembered.
 static FontFile* find_font(string family, int weight, bool italic)
 {
     // a web page chooses the name: keep only plain letters, so fc-match gets a name and nothing else
@@ -448,8 +479,12 @@ struct Picture
 };
 
 // ------------------------------------------------------------------ the browser (litehtml's container)
+// BAR: the address line's height at the top of the picture; the page is drawn below it.
 static const int BAR = 26;   // the address line at the top of the panel
 
+// THE BROWSER: litehtml calls the "override" methods below (create_font, text_width, draw_..., load_image ...); the
+// methods after "what we do" are this program's own: go (open an address), build, layout, show (draw and send), back.
+// State: the panel size, the litehtml document, address/base/title/status, scroll position, history, pictures, fonts.
 class Browser : public document_container
 {
   public:
@@ -581,6 +616,10 @@ class Browser : public document_container
     }
 
     // pictures: noted now, fetched after the words are on screen (so a page shows at once)
+    // load_image(): litehtml found a picture: work out its full address (a web page may not load local files: blocked),
+    // give it a number (the same address -> the same number); it is fetched LATER, after the words are shown.
+    // get_image_size(): 0x0 until it has been fetched. picture_pattern(): draws a picture, repeated if the CSS says so
+    // (at most 4000 tiles), clipped to its box. draw_image(): draws a fetched picture.
     uint_ptr load_image(const std::string& src, const std::string& baseurl, bool) override
     {
         string a  = resolve_url(baseurl.empty() ? base : baseurl, src);
@@ -773,6 +812,8 @@ class Browser : public document_container
     void get_language(std::string& language, std::string& culture) const override { language = "en"; culture = ""; }
 
     // ---- what we do
+    // layout(): let litehtml place everything for the panel's width. clamp_scroll(): never scroll past the top or the end.
+    // jump_to(): scroll to the element with that id (from "#part" in an address; the id is cleaned first).
     void layout()
     {
         if(!doc || W <= 0) return;
@@ -799,6 +840,10 @@ class Browser : public document_container
     }
 
     // draw what's visible into a picture file and tell Needle to show it
+    // HOW show() WORKS: a white canvas the panel's size -> litehtml draws the visible part of the page below the address
+    // line, shifted by the scroll -> the address line (or the status while fetching) -> a thin scroll bar when the page is
+    // longer than the panel -> the picture is saved as a PPM file (R G B) and Needle is told to draw it -> the file from
+    // two pictures ago is deleted.
     void show()
     {
         if(W <= 0 || H <= 0) return;
@@ -854,6 +899,7 @@ class Browser : public document_container
         if(frame > 2) unlink((scratch + "/frame-" + std::to_string(frame - 2) + ".ppm").c_str());
     }
 
+    // open_panel(): ask for the panel once, and say which keys it wants while it has the keyboard.
     void open_panel()
     {
         if(!shown) { send({"panel", "page", "right", std::to_string(cfg.width)}); shown = true; }
@@ -861,6 +907,10 @@ class Browser : public document_container
               "alt+left", "backspace", "f5", "ctrl+l", "ctrl+d", "alt+home", "escape"});
     }
 
+    // HOW go() WORKS: trim the address; with no known scheme, "/x" becomes a file and "example.com" becomes https://;
+    // show "fetching ..."; fetch; failure -> say why. Not HTML/text/XML -> refuse. Otherwise remember the old address in the
+    // history (at most 100), reset everything for the new page, build it, jump to its #part, show it, and then start
+    // fetching its pictures in the background.
     void go(const string& where, bool remember = true)
     {
         read_settings();
@@ -909,6 +959,8 @@ class Browser : public document_container
 
     // make the page from its HTML (again, when the text size changes)
     string last_html, last_type;
+    // build(): plain text is wrapped in <pre> (with < and & escaped) so it shows as written; then litehtml reads the HTML
+    // (an error just means "couldn't read that page") and lays it out.
     void   build()
     {
         string html = last_html;
@@ -934,6 +986,9 @@ class Browser : public document_container
 
     // fetch the page's pictures one at a time between other things (so you can scroll meanwhile)
     bool want_pictures = false;
+    // fetch_one_picture(): fetch the first picture not tried yet and decode it (PNG/JPEG/GIF/BMP via stb_image; too big or
+    // unknown formats are noted in the journal). Returns false when there are none left. One per loop, so keys still work.
+    // back(): the previous address from the history, without adding to it.
     bool fetch_one_picture()
     {
         for(auto& p : pictures)
@@ -971,6 +1026,7 @@ class Browser : public document_container
 static Browser b;
 
 // ------------------------------------------------------------------ what Needle says
+// scroll_by(): scroll, keep it in range, draw again.
 static void scroll_by(float dy)
 {
     b.scroll += dy;
@@ -978,6 +1034,12 @@ static void scroll_by(float dy)
     b.show();
 }
 
+// HOW handle() WORKS (one line from Needle): run litehtml:x -> its command (open asks for an address offering your
+// bookmarks; show-this-page follows the file you're editing; bookmark appends to bookmarks.txt; close closes the panel);
+// event doc.save of the followed file -> show it again, keeping the scroll place; setting -> use it now (a new text
+// size rebuilds the page and keeps your place proportionally); panel-size -> re-layout if the width changed;
+// panel-wheel / panel-key -> scrolling and the panel's keys; panel-mouse -> a click on the address line asks for an
+// address, elsewhere litehtml handles it (a clicked link is opened, else redraw if something changed).
 static void handle(const vector<string>& w)
 {
     const string& what = w[0];
@@ -1117,6 +1179,7 @@ static void handle(const vector<string>& w)
     }
 }
 
+// remove_scratch(): deletes its temporary folder (at exit and on a stop signal), so nothing of the page is kept.
 static void remove_scratch()
 {
     if(scratch.empty()) return;
@@ -1131,6 +1194,10 @@ static void remove_scratch()
 }
 static void on_signal(int) { remove_scratch(); _exit(0); }
 
+// HOW main() WORKS: make a private temporary folder (in its data folder, so Needle can read the pictures even inside
+// the wall) -> clean up on exit or signals -> tell Needle its commands and key, and that it wants doc.save events ->
+// THE LOOP: if pictures are waiting, don't wait for Needle (timeout 0); when nothing came, fetch one picture, and after
+// the last, lay out and redraw (now with pictures). A line from Needle is handled; "bye" or Needle closing ends it.
 int main()
 {
     signal(SIGPIPE, SIG_IGN);

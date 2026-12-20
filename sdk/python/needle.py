@@ -47,6 +47,9 @@ The pieces, all on `ext`:
   ext.run()                                the loop: call it last
 Documents are named by their path ("" or None is the page shown).
 """
+# HOW THIS FILE FITS: a Python program extension does `from needle import ext` (the bridge puts sdk/python on
+# PYTHONPATH). Everything here is the bridge's line language (extensions/bridge/init.lua), in Python. It is the
+# twin of sdk/lua/needle_sdk.lua: same names, same behaviour.
 import os, select, selectors, sys, time
 
 __all__ = ["ext", "NeedleError"]
@@ -56,6 +59,8 @@ class NeedleError(Exception):
     """Needle refused a call; the message is its reason."""
 
 
+# _esc(): backslash first, then tab and line break (the bridge's escaping). _unesc(): reads it back in ONE pass,
+# so "\\" followed by "n" is never mistaken for a line break.
 def _esc(w):
     return str(w).replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
 
@@ -73,6 +78,8 @@ def _unesc(w):
     return "".join(out)
 
 
+# _value(): tries true/false, then a whole number, then a decimal number; otherwise keeps the text.
+# _word(): Python values into Needle's words (None becomes empty).
 def _value(v):
     """Needle's words → Python values: true/false, numbers, else the words."""
     if v == "true": return True
@@ -90,6 +97,8 @@ def _word(v):
     return str(v)
 
 
+# _Panel: remembers its name; draw/keys/close send lines. The on_size/on_mouse/... decorators store the function
+# in handlers, and _handle() calls it when Needle sends the matching "panel-..." line.
 class _Panel:
     def __init__(self, ext, name, overlay):
         self.ext, self.name, self.overlay = ext, name, overlay
@@ -107,6 +116,9 @@ class _Panel:
     on_size, on_mouse, on_wheel, on_key, on_text = _on("size"), _on("mouse"), _on("wheel"), _on("key"), _on("text")
 
 
+# _Ext: the one `ext` object. In __init__: its name and data folder from the environment the bridge sets; tables of
+# the functions it registers; and Needle's input made NON-blocking and watched by a "selector", so run() can wait
+# for Needle, files and timers all at once.
 class _Ext:
     STOP = "stop"
     ORIGINAL = "original"
@@ -123,6 +135,9 @@ class _Ext:
         self._sel.register(self._in, selectors.EVENT_READ, None)
 
     # ------------------------------------------------------------------ the line protocol
+    # _send(): one line, flushed at once (otherwise Python keeps it in a buffer and Needle waits).
+    # _read(): more bytes from Needle (waits first if block); b"" means Needle closed the pipe.
+    # _lines(): takes whole lines off the front of the buffer, one at a time, split into unescaped words.
     def _send(self, *words):
         sys.stdout.write("\t".join(_esc(w) for w in words) + "\n")
         sys.stdout.flush()
@@ -146,6 +161,8 @@ class _Ext:
             line, self._buf = self._buf.split(b"\n", 1)
             yield [_unesc(w) for w in line.decode("utf-8", "replace").split("\t")]
 
+    # HOW call() WORKS: send "call <id> <what> <args>", then read until "reply <id>" arrives; other lines are queued for
+    # run(). "ok" -> the answers (a list); otherwise NeedleError with Needle's reason.
     def call(self, what, *args):
         """Ask Needle; wait for its answer (other lines wait their turn). → list of answers."""
         self._ids += 1
@@ -260,6 +277,7 @@ class _Ext:
         return p
 
     # ------------------------------------------------------------------ time and other files
+    # Timers: [when, repeat-every (None = once), fn]. watch(): another file (e.g. a socket) whose readiness calls fn.
     def every(self, seconds, fn): self._timers.append([time.time() + seconds, seconds, fn])
     def later(self, seconds, fn): self._timers.append([time.time() + seconds, None, fn])
     def watch(self, file, fn):
@@ -268,6 +286,8 @@ class _Ext:
     def unwatch(self, file):
         if self._watches.pop(file, None) is not None: self._sel.unregister(file)
 
+    # fields(): "k=v k=v" (a table from the bridge) into a dict. (See the bug note in the bug list: the order of the
+    # three replace() calls can change a real backslash followed by s or n.)
     @staticmethod
     def fields(word):
         out = {}
@@ -279,6 +299,10 @@ class _Ext:
         return out
 
     # ------------------------------------------------------------------ the loop
+    # HOW _handle() WORKS (one line from Needle): run -> the command; event -> every listener; ask before -> STOP (or a
+    # tuple starting with STOP) answers "stop" + the rest, else "go"; ask replace -> None/ORIGINAL answers "original",
+    # else "done" + the answers; ask do -> "done" + answers; setting -> listeners; panel-x -> that panel's handler;
+    # bye -> exit. Any error is logged, and if Needle was asking it still gets an answer, so it never waits.
     def _handle(self, w):
         kind = w[0]
         try:
@@ -325,6 +349,8 @@ class _Ext:
             if kind == "ask" and len(w) > 2:
                 self._send("answer", w[1], "go" if w[2] == "before" else "original")
 
+    # HOW run() WORKS: forever: handle queued lines, then new whole lines, then run due timers (repeating ones get
+    # their next time), then wait (at most until the next timer, at most 1 s) for Needle or a watched file.
     def run(self):
         """Hear Needle until it says bye (or goes away). Call it last."""
         while True:

@@ -88,6 +88,9 @@ void main() {
 }
 ]]
 
+-- NUMBERS: the settings sent to the shaders as numbers, each as "crt_<name>" (scanlines is sent as crt_scan).
+-- RASTER: the raster setting's words as the numbers the shader compares with (0, 1, 2).
+-- rgb(): "#rrggbb" -> three numbers 0..1 (what shaders use). num(): a setting as a number (0 if not one).
 local NUMBERS = { "saturation", "brightness", "contrast", "curvature", "bloom", "burn_in", "static", "chroma",
                   "jitter", "sync", "flicker", "scanlines", "ambient", "frame" }
 local RASTER = { none = 0, scanlines = 1, pixels = 2 }
@@ -99,6 +102,7 @@ local function rgb(hex)
 end
 local function num(name) return tonumber(ext.get(name)) or 0 end
 
+-- values(): sends every setting to the glass. burn_in is capped at 0.97 so old pictures always fade away.
 local function values()
   for _, k in ipairs(NUMBERS) do nc.glass_value("crt_" .. (k == "scanlines" and "scan" or k), num(k)) end
   nc.glass_value("crt_burn", math.min(0.97, num("burn_in")))
@@ -110,6 +114,8 @@ end
 
 -- ------------------------------------------------------------------ presets: the old Needle's .conf files
 -- lines of "name value" (# starts a note); every name that's one of this extension's settings is used
+-- HOW PRESETS WORK: a preset file has "name value" lines; only names that are real crt. settings are taken.
+-- use_preset() sets each of them; setting_preset is true meanwhile so apply() doesn't run once per setting.
 local function read_preset(name)
   local f = io.open(ext.file("presets/" .. name .. ".conf"), "r")
   if not f then return nil end
@@ -133,6 +139,9 @@ local function use_preset(name)
   setting_preset = false
 end
 
+-- HOW apply() WORKS: off -> remove both glass layers and stop animating. No GPU -> say so. Otherwise send the values,
+-- add the "burn" layer (order 50) and the "screen" layer (order 51, so it comes after burn); if either shader fails,
+-- remove both and say why. If anything moves by itself, ask for glass-only frames (cheap); else none.
 local function apply()
   if not ext.get("on") then needle.glass(nil); needle.animate(false) return true end
   if not nc.gpu() then needle.say("No GPU here, so no CRT glass (Needle is drawing plain)"); return false end
@@ -146,6 +155,7 @@ local function apply()
   return true
 end
 
+-- Choosing a preset copies its values into the settings; any crt. setting change re-applies (not during a preset).
 needle.on("setting.changed", function(name, value)
   if name == "crt.preset" then use_preset(value) end
   if name:match("^crt%.") and not setting_preset then apply() end
@@ -158,6 +168,8 @@ needle.key("ctrl+alt+c", "crt:toggle")
 if needle.dashboard then needle.dashboard.add { title = "CRT screen on/off", key = "Ctrl+Alt+C", run = function() needle.run("crt:toggle") end } end
 
 -- clicks are bent the way the picture is (the same bend as the glass), so the mouse lands on what you see
+-- HOW CLICKS ARE BENT: the picture is curved by the shader's bend(); this does the same sum on the mouse position
+-- (same curvature, same 3% margin), so a click lands where the thing appears. Without curvature or frame, unchanged.
 needle.replace("mouse", function(original, kind, x, y, ...)
   local k = num("curvature")
   if ext.get("on") and nc.gpu() and (k ~= 0 or num("frame") > 0) then

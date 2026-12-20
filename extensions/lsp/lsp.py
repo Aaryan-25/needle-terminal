@@ -3,6 +3,10 @@
 #   Needle → this: a page was shown, its words changed, it was saved, a command (hover, complete, definition)
 #   server → this: errors and warnings (shown as marks), answers to hover / completion / definition
 # Everything here is plain Python 3 (no packages). Columns: Needle counts bytes, servers count UTF-16 units.
+# HOW THIS FILE FITS: a program extension (the bridge starts it; extension.txt says kind: program). It talks to Needle
+# in the bridge's tab-separated lines on stdin/stdout, and to each language server in LSP's JSON messages over the
+# server's pipes. Everything waits in one `selector` loop at the bottom, so neither side can block the other.
+# needle_in is made non-blocking: reading gives what has arrived, never waits.
 import json, os, selectors, shlex, shutil, subprocess, sys, time
 
 sel = selectors.DefaultSelector()
@@ -10,6 +14,7 @@ needle_in = sys.stdin.buffer.raw if hasattr(sys.stdin.buffer, "raw") else sys.st
 os.set_blocking(needle_in.fileno(), False)
 
 # ------------------------------------------------------------------ talking to Needle
+# esc/unesc/send: the bridge's line format (same as the SDKs). log(): a line in Needle's journal.
 def esc(w): return str(w).replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
 def unesc(w):
     out, i = [], 0
@@ -21,6 +26,9 @@ def unesc(w):
 def send(*words): sys.stdout.write("\t".join(esc(w) for w in words) + "\n"); sys.stdout.flush()
 def log(text): send("log", text)
 
+# HOW call() WORKS here (different from the SDK): it does NOT wait. It sends "call <id> ..." and remembers `then`
+# under that id; when Needle's "reply <id> ..." arrives, from_needle() runs then(words). So everything below is
+# written as "ask, and continue in a function when the answer comes".
 calls, call_n = {}, [0]
 def call(what, *args, then=None):          # ask Needle; `then(words)` gets the reply ("ok", answers…) later
     call_n[0] += 1
@@ -29,6 +37,8 @@ def call(what, *args, then=None):          # ask Needle; `then(words)` gets the 
     send("call", cid, what, *args)
 
 # ------------------------------------------------------------------ the servers
+# to_utf16(): Needle's column (a byte number, from 1) -> LSP's column (UTF-16 units, from 0): take the bytes before it,
+# turn them into text, count UTF-16 units. from_utf16(): the reverse. Needed for any non-English letter.
 def to_utf16(line, byte_col):              # Needle's column (bytes, from 1) → the server's (UTF-16 units, from 0)
     s = line.encode("utf-8")[:byte_col - 1].decode("utf-8", "ignore")
     return len(s.encode("utf-16-le")) // 2
@@ -36,6 +46,10 @@ def from_utf16(line, unit):                # and back
     b = line.encode("utf-16-le")[:unit * 2].decode("utf-16-le", "ignore")
     return len(b.encode("utf-8")) + 1
 
+# HOW A Server WORKS: start the server program in the project folder; watch its output in the selector; send
+# "initialize". Messages sent before the server says it's ready are queued; initialized() sends them.
+# write(): one LSP message = a "Content-Length: N" header, a blank line, then N bytes of JSON.
+# request(): a message with an id, whose answer goes to `then`. notify(): a message with no answer.
 class Server:
     def __init__(self, ending, cmd, root):
         self.ending, self.cmd, self.buf, self.next_id, self.waiting = ending, cmd, b"", 0, {}
@@ -68,6 +82,9 @@ class Server:
         self.waiting[self.next_id] = then
         self.send({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params})
     def notify(self, method, params): self.send({"jsonrpc": "2.0", "method": method, "params": params})
+    # readable(): read what the server sent (b"" = it ended: forget it). Then cut out every COMPLETE message: find the
+    # blank line after the header, read Content-Length, wait until that many bytes are there, parse the JSON, handle it.
+    # handle(): a question from the server -> answer "nothing"; an answer -> its waiting `then`; diagnostics -> marks.
     def readable(self):
         try: data = self.p.stdout.read()
         except (BlockingIOError, OSError): data = None
@@ -95,8 +112,12 @@ class Server:
             return
         if msg.get("method") == "textDocument/publishDiagnostics": show_problems(msg["params"])
 
+# servers: one per file ending. docs: what this program knows of each open file (its text, when it last changed,
+# its version number for the server). settings: values asked from Needle.
 servers, docs, settings = {}, {}, {}      # docs: path → {"text": …, "changed": time or None}
 
+# root_of(): the project folder: the nearest folder above the file that has .git, pyproject.toml, package.json ...;
+# otherwise the file's own folder. ending(): the file ending, with h -> c, hpp/cc -> cpp, tsx -> ts, jsx -> js.
 def root_of(path):
     d = os.path.dirname(path)
     while d and d != "/":
@@ -107,6 +128,8 @@ def root_of(path):
 
 def ending(path): return {"h": "c", "hpp": "cpp", "cc": "cpp", "tsx": "ts", "jsx": "js"}.get(path.rsplit(".", 1)[-1].lower(), path.rsplit(".", 1)[-1].lower()) if "." in os.path.basename(path) else ""
 
+# server_for(): the server for this file's ending, started if needed: ask Needle for the lsp.<ending> setting; if
+# the program isn't installed, say so once; else start it and give it to `then`.
 def server_for(path, then):
     e = ending(path)
     if not e: return
@@ -121,6 +144,7 @@ def server_for(path, then):
         then(servers[e])
     call("setting", "lsp." + e, then=got)
 
+# opened(): the first time a file is shown: get its text from Needle and tell its server "didOpen".
 def opened(path):
     if not path or path == "(new page)" or path in docs: return
     docs[path] = {"text": None, "changed": None, "version": 1}
@@ -135,6 +159,8 @@ def language(path):
     return {"py": "python", "c": "c", "cpp": "cpp", "lua": "lua", "go": "go", "rs": "rust", "js": "javascript",
             "ts": "typescript", "sh": "shellscript"}.get(ending(path), ending(path))
 
+# changed(): only notes WHEN it changed. push_changes() (every loop) sends the whole new text to the server once
+# typing has paused for lsp.wait seconds, so the server isn't flooded on every letter.
 def changed(path):
     if path in docs: docs[path]["changed"] = time.time()
 
@@ -151,6 +177,9 @@ def push_changes():                         # after a pause in typing: the whole
                                                           "contentChanges": [{"text": d["text"]}]})
             call("text", "doc=" + path, then=with_text)
 
+# HOW show_problems() WORKS: for one file, clear its old marks, then for each problem the server reported: turn its
+# columns into Needle's, underline it (red error, amber warning, blue note), and keep the worst one per line, which
+# also gets a dot in the margin and is kept in `problems` for hover.
 def show_problems(params):
     path = params["uri"].replace("file://", "", 1)
     d = docs.get(path)
@@ -176,6 +205,8 @@ def show_problems(params):
 problems = {}
 
 # ------------------------------------------------------------------ commands
+# at_cursor(): asks Needle for the page's path, then the cursor, then gives `then` the path, line, column, server and
+# the line's text. position(): that place in LSP's form.
 def at_cursor(then):                        # → path, line (from 1), byte column, the server, the line's text
     def got_path(w):
         path = w[1] if len(w) > 1 and w[0] == "ok" else ""
@@ -193,6 +224,8 @@ def at_cursor(then):                        # → path, line (from 1), byte colu
 def position(path, l, col, line):
     return {"textDocument": {"uri": "file://" + path}, "position": {"line": l - 1, "character": to_utf16(line, col)}}
 
+# hover (F1): say this line's problem (if any), then ask the server what's under the cursor and show its answer as one
+# short line (at most 300 letters).
 def hover():
     def go(path, l, col, s, line):
         if path in problems and l in problems[path]: send("say", "lsp: " + problems[path][l])
@@ -205,6 +238,9 @@ def hover():
         s.request("textDocument/hover", position(path, l, col, line), got)
     at_cursor(go)
 
+# complete (Ctrl+Space): find the part of the word already typed (walking left over letters, digits, _), ask the server,
+# keep the suggestions that start with it (no duplicates, at most 200), let you choose on the bottom line, then
+# insert only the missing rest.
 def complete():
     def go(path, l, col, s, line):
         start = col
@@ -226,6 +262,7 @@ def complete():
         s.request("textDocument/completion", position(path, l, col, line), got)
     at_cursor(go)
 
+# definition (F12): ask the server where it's defined; open that file, then move the cursor to that line and column.
 def definition():
     def go(path, l, col, s, line):
         def got(r):
@@ -250,6 +287,7 @@ def definition():
 COMMANDS = {"lsp:hover": hover, "lsp:complete": complete, "lsp:definition": definition}
 
 # ------------------------------------------------------------------ start
+# START: tell Needle the commands, keys and events wanted, read the wait setting, and open every file already open.
 send("command", "lsp:hover", "Says what's under the cursor (and its error, if it has one).")
 send("command", "lsp:complete", "Completes the word at the cursor (Tab takes the first).")
 send("command", "lsp:definition", "Goes to where the thing under the cursor is defined.")
@@ -258,6 +296,9 @@ send("on", "page.shown"); send("on", "doc.changed"); send("on", "doc.save")
 call("setting", "lsp.wait", then=lambda w: settings.__setitem__("wait", w[1] if len(w) > 1 else "0.4"))
 call("docs", then=lambda w: [opened(p) for p in w[1:]])
 
+# HOW from_needle() WORKS: read what Needle sent; b"" = Needle closed the pipe: exit. For each whole line: a reply ->
+# its waiting function; an event -> opened / changed / tell the server it was saved; run -> the command; setting ->
+# remember it, and if a server's command changed, stop that server (it restarts with the new one next time); bye -> exit.
 inbuf = b""
 def from_needle():
     global inbuf
@@ -283,6 +324,7 @@ def from_needle():
             if w[1] in servers: servers.pop(w[1]).p.terminate()
         elif w[0] == "bye": sys.exit(0)
 
+# THE LOOP: wait up to 0.1 s for Needle or any server to say something, handle it, then push pending changes.
 sel.register(needle_in, selectors.EVENT_READ, None)
 while True:
     for key, _ in sel.select(timeout=0.1):

@@ -15,6 +15,9 @@ local L = { fonts = {}, composing = "" }
 needle.languages = L
 
 -- ------------------------------------------------------------------ fonts
+-- HOW find_fonts() WORKS: if languages.fonts lists files, use them. Otherwise ask fontconfig for a font for each
+-- language code in languages.list (the code is cleaned first so it can't break the shell command). Load each
+-- once; a file that isn't a font is noted in the journal.
 local function find_fonts()
   local paths = {}
   local given = tostring(ext.get("fonts") or "")
@@ -39,6 +42,10 @@ local function find_fonts()
   return fonts
 end
 
+-- apply(): chain the fonts as fallbacks: page font -> first language font -> second ... so any letter the page font
+-- lacks is found further down the chain. Shaping is on only if Needle has HarfBuzz and a language font exists.
+-- The shape cache is emptied (sizes may have changed). Re-run when a languages. or look. setting changes (one tick
+-- later, so look.lua has already made its new font).
 local function apply()
   L.fonts = find_fonts()
   local last = needle.look.font                        -- the page's font → first language font → second …
@@ -55,6 +62,9 @@ needle.on("setting.changed", function(name)
 end)
 
 -- ------------------------------------------------------------------ cutting a line: plain letters / other scripts
+-- runs(): cuts a line into pieces: plain ASCII text, and stretches of non-ASCII bytes (other scripts).
+-- shaped(): shapes a piece once and remembers the result (glyph list and width) by its text.
+-- needs_us(): only lines with non-ASCII letters, and only if shaping is possible, are drawn here.
 local function runs(s)                                 -- { {text, other_script}, … }
   local out, i = {}, 1
   while i <= #s do
@@ -79,6 +89,8 @@ end
 local function needs_us(s) return L.shaping and s:find("[\128-\255]") ~= nil end
 
 -- ------------------------------------------------------------------ drawing joined letters
+-- Drawing a line with other scripts: ASCII pieces with the normal font, other pieces as shaped glyphs from the
+-- language font, lifted so both stand on the same baseline. Other lines are drawn the usual way.
 needle.replace("page.draw_line", function(original, view, doc, l, x, y)
   local s = DocView.expand(doc.lines[l])
   if not needs_us(s) then return original(view, doc, l, x, y) end
@@ -96,6 +108,8 @@ needle.replace("page.draw_line", function(original, view, doc, l, x, y)
 end)
 
 -- the cursor and clicks: measured the same way
+-- DocView.measure is replaced so the cursor and clicks use the SAME widths as the drawing above (else the cursor
+-- would drift on joined letters). The old one is put back when this extension goes off.
 local plain = DocView.measure
 DocView.measure = function(view, s, c)
   local prefix = DocView.expand(s:sub(1, c - 1))
@@ -106,6 +120,7 @@ DocView.measure = function(view, s, c)
 end
 
 -- ------------------------------------------------------------------ what an input method is composing
+-- What an input method is still composing is drawn dim and underlined just after the cursor.
 needle.on("composing", function(text) L.composing = text or ""; nc.redraw() end)
 needle.after("page.draw_cursor", function(_, view, doc, x, y, h)
   if L.composing == "" then return end

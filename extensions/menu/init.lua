@@ -13,18 +13,26 @@
 --   BRIDGE        how a program in any language becomes an extension; the calls it can make
 --   MAKE ONE      make a new extension (Lua, shell or Python), and the guide
 
+-- HOW THE FILES JOIN: tabs.lua and make.lua are loaded with loadfile and given this extension's `ext`, so they run as
+-- part of this extension. tabs is a list of 5 tables; each has title, items(), label(item), details(item), keys,
+-- and maybe enter() and actions.
 local ext = ...                                   -- this extension's own table (name, dir, setting, cleanup …)
 local tabs = loadfile(ext.file("tabs.lua"))(ext)
 local make = loadfile(ext.file("make.lua"))(ext)
 tabs.make = make
 
 
+-- The menu is ONE overlay view. menu.tab: the tab shown. menu.pick[tab]: the chosen row in each tab (kept when you
+-- switch tabs). list_top: each tab's scroll. detail_top: how far the details are scrolled. last_key: shown at the bottom.
 local Menu = needle.View:extend()
 Menu.name = "extension menu"
 local menu = Menu:new()
 menu.tab, menu.pick, menu.list_top, menu.detail_top = 1, {}, {}, 0
 menu.last_key = ""
 
+-- open(): is the menu the overlay on top? current(): the tab shown.
+-- items(): the tab's list, narrowed by menu.find (matched against what each row says, ignoring capitals).
+-- chosen(): the chosen item of the shown tab.
 local function open() return needle.views.top() == menu end
 local function current() return tabs[menu.tab] end
 menu.find = ""                                    -- "/" finds in the tab's list (by what each row says)
@@ -41,6 +49,7 @@ end
 local function chosen() return items()[menu.pick[menu.tab] or 1] end
 
 -- ------------------------------------------------------------------ drawing
+-- wrap(): cuts text into lines that fit `width`, word by word, keeping each paragraph's leading spaces.
 local function wrap(font, text, width)
   local out = {}
   for para in (tostring(text) .. "\n"):gmatch("(.-)\n") do
@@ -57,6 +66,8 @@ local function wrap(font, text, width)
 end
 
 -- one line of details: { text = "…", style = "title" | "head" | "text" | "dim" | "bad" | "code" }
+-- draw_detail(): draws one detail line in its style: "bad" white box with dark letters, "code" with a bar on the left
+-- and its spaces kept (tabs shown as arrows), "dim"/"head" quiet colour, otherwise normal. Returns the next y.
 local function draw_detail(font, look, d, x, y, w)
   local lh = font:height() + 2
   local style = d.style or "text"
@@ -79,6 +90,10 @@ local function draw_detail(font, look, d, x, y, w)
   return y + (style == "title" and 6 or 0)
 end
 
+-- HOW Menu:draw() WORKS: background -> the tab names (the shown one highlighted; their places kept for clicks) -> the list
+-- on the left (36% of the width): keep the chosen row in view, draw each row clipped so a long label stops before its
+-- mark -> the details on the right for the chosen item (asked from the tab, guarded: if that fails, a note instead),
+-- scrolled by detail_top -> the key help and the last key pressed at the bottom.
 function Menu:draw(x, y, w, h)
   local font, look = needle.look.font, needle.look
   local lh = font:height() + 4
@@ -144,6 +159,8 @@ function Menu:draw(x, y, w, h)
 end
 
 -- ------------------------------------------------------------------ the mouse
+-- Clicks: right button closes; a tab name switches tab; a row chooses it (double click "enters" it).
+-- Wheel: over the details it scrolls them; over the list it moves the choice (fractions add up, for touchpads).
 function Menu:mouse(kind, mx, my, button, clicks)
   if kind ~= "down" then return end
   if button == 3 then needle.close_overlay(self) return end       -- right click: close
@@ -176,11 +193,15 @@ function Menu:wheel(dx, dy)
 end
 
 -- ------------------------------------------------------------------ keys (only while the menu is open)
+-- key(): makes a "menu:x" command whose `when` is "the menu is open and nothing is asked". So Escape, arrows, digits,
+-- "/" etc. only mean menu things while it's open; otherwise those keys go to their usual owners.
 local function key(name, keys, about, fn)
   needle.command("menu:" .. name, about, function() fn(); nc.redraw() end, function() return open() and not needle.line.asking end)
   for k in keys:gmatch("[^ ]+") do needle.key(k, "menu:" .. name) end
 end
 
+-- Ctrl+E: if open, close. Otherwise first look for extension folders that appeared since start, and turn on each new one
+-- that isn't in the off list, then open the menu.
 needle.command("menu", "Opens the extension menu.", function()
   if open() then needle.close_overlay(menu) else
     for _, name in ipairs(needle.extensions.find_new()) do   -- a folder you just copied in shows up, and starts
@@ -205,6 +226,7 @@ end)
 key("next-tab", "tab right", "Next tab.", function() menu.tab = menu.tab % #tabs + 1; menu.detail_top = 0 end)
 key("previous-tab", "shift+tab left", "Previous tab.", function() menu.tab = (menu.tab - 2) % #tabs + 1; menu.detail_top = 0 end)
 for i = 1, #tabs do key("tab-" .. i, tostring(i), "Tab " .. i .. ".", function() menu.tab, menu.detail_top = i, 0 end) end
+-- move(): choose another row, kept inside the list; the details scroll back to the top.
 local function move(by)
   menu.pick[menu.tab] = math.max(1, math.min(#items(), (menu.pick[menu.tab] or 1) + by))
   menu.detail_top = 0
@@ -220,6 +242,7 @@ key("enter", "return", "Does the chosen thing (opens a file at its line, makes a
   if item and current().enter then current().enter(item, menu) end
 end)
 -- the tab's own keys: each tab lists { key = …, about = …, fn = function(item, menu) … end }
+-- Each tab's own actions become commands that only work while that tab is shown.
 for _, t in ipairs(tabs) do
   for _, a in ipairs(t.actions or {}) do
     needle.command("menu:" .. a.name, a.about, function()
@@ -232,6 +255,7 @@ for _, t in ipairs(tabs) do
 end
 
 function menu.close() needle.close_overlay(menu) end
+-- menu.go(): jump to a tab by its title, and choose the first item matcher() says yes to (other extensions use it).
 function menu.go(tab_title, matcher)               -- jump to a tab, and to the item matcher(item) picks
   for i, t in ipairs(tabs) do
     if t.title == tab_title then
@@ -245,6 +269,9 @@ end
 needle.on("key", function(keys) menu.last_key = keys end)
 needle.after("status", function(s) if s then s.right[#s.right + 1] = "Ctrl+E extensions" end end)
 
+-- RELOAD ON SAVE: after saving a file that is inside an extension's folder, reload that extension (not this menu itself,
+-- not one that is off or still loading, not when a program extension did the save, and not when the extension saved
+-- its own file, which would reload it forever).
 needle.after("doc.save", function(ok, doc)
   if not ok or not ext.get("reload_on_save") or not doc.path then return end
   if needle.bridge and needle.bridge.calling then return end   -- saved by a program extension: never reloads code
@@ -259,6 +286,8 @@ needle.after("doc.save", function(ok, doc)
 end)
 
 -- your extensions changed by another editor (or git pull): reloaded too. Their folders are watched.
+-- RELOAD ON CHANGE: your extensions' folders are watched; when a .lua or extension.txt changes on disk (another editor,
+-- git pull), the extension is reloaded 0.3 s later (one reload for a burst of changes).
 local watching, due = {}, {}
 local function watch_yours()
   for _, r in ipairs(needle.extensions.list) do
@@ -279,6 +308,7 @@ needle.on("file.changed", function(path)
 end)
 needle.on("extension.loaded", watch_yours)
 
+-- At start: watch your extensions, and if any failed, say so on the bottom line (setting menu.warn_at_start).
 needle.on("start", function()
   watch_yours()
   if not ext.get("warn_at_start") then return end

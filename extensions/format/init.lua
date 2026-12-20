@@ -6,6 +6,7 @@
 -- The formatter gets 3 seconds (setting format.seconds); a cursor stays on the same line.
 
 local ext = ...
+-- One setting per file ending, holding the formatter command (format.py, format.lua ...). You can change them.
 local DEFAULTS = {
   c = "clang-format", h = "clang-format", cpp = "clang-format", hpp = "clang-format",
   py = "black -q -", lua = "stylua -", sh = "shfmt", go = "gofmt", rs = "rustfmt --emit stdout",
@@ -14,6 +15,8 @@ local DEFAULTS = {
 }
 for ending, cmd in pairs(DEFAULTS) do ext.setting(ending, cmd, "The formatter for ." .. ending .. " files (\"\" = none).") end
 
+-- command_for(): the file ending decides the command. "on_save" and "seconds" are skipped because they are this
+-- extension's other settings, not endings. No ending / no command set -> nil + why.
 local function command_for(doc)
   local e = doc.path and doc.path:match("%.([%w]+)$")
   if not e then return nil, "this page has no file ending, so I don't know its language" end
@@ -24,6 +27,10 @@ local function command_for(doc)
 end
 
 -- run the formatter on the words; → the tidied words, or nil + why. (Waits, at most format.seconds.)
+-- HOW run() WORKS: start `sh -c <command>` in the file's folder. Until the time limit: feed it the text in 64 KB
+-- pieces (then close its input so it knows the text is complete), collect its output and errors, and check if it
+-- ended. Exit 127 = not installed; other non-zero = its first error line; 0 = the output is the tidy text.
+-- Too slow -> stop it. Note: Needle waits (is frozen) while this runs, at most format.seconds.
 local function run(cmd, text, folder)
   local argv = { "sh", "-c", cmd }                    -- (through the shell: quotes in the setting work as typed)
   local p, why = nc.run(argv, { folder = folder })
@@ -53,6 +60,9 @@ local function run(cmd, text, folder)
   return nil, (cmd:match("^%S+") or cmd) .. " took too long"
 end
 
+-- HOW format() WORKS: find the command (none -> say why unless quiet) -> run it -> failure: say and log, change nothing
+-- -> same text: "Already tidy" -> else replace the whole page as ONE undo step, and put the cursor back on the same
+-- line number (start of the line).
 local function format(doc, quiet)
   local cmd, why = command_for(doc)
   if not cmd then if not quiet then needle.say(why, 6) end return false end
@@ -73,6 +83,8 @@ end
 needle.format = format
 
 needle.DocView.command("format", "Tidies the page with its language's formatter.", "ctrl+shift+i", function(v, doc) format(doc) end)
+-- Format on save: before every save, if format.on_save is on and there's a formatter, tidy first. `formatting`
+-- stops it from running again if formatting itself causes a save.
 local formatting = false
 needle.before("doc.save", function(doc)
   if ext.get("on_save") and not formatting and command_for(doc) then

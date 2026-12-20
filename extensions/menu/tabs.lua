@@ -7,6 +7,9 @@
 --   enter(item, menu)   what Enter (or a double click) does
 --   actions        more keys: { {name=, key=, about=, fn = function(item, menu) end}, … }
 
+-- HOW THIS FILE FITS: init.lua loads this with loadfile and gets back `tabs` (a list of 5 tab tables). init.lua does all
+-- the drawing and keys; each tab here only answers "what's in the list" and "what to show about one item".
+-- T()/add(): make one detail line {text, style} / add it to a list. when(): a time as hh:mm:ss.
 local ext = ...
 local tabs = {}
 
@@ -15,6 +18,8 @@ local function add(list, text, style) list[#list + 1] = T(text, style) end
 local function when(t) return os.date("%H:%M:%S", t) end
 
 -- open a file on the page, at a line ("/path/init.lua:12" or a path and a number)
+-- open_at(): "path:line" (or just a path) -> open the file and put the cursor on that line, then close the menu.
+-- Only full paths (starting with "/") are opened, because a short name could be any file.
 local function open_at(where, menu)
   if not where then return end
   local path, line = where:match("^(.-):(%d+)$")
@@ -29,6 +34,7 @@ tabs.open_at = open_at
 local STATUS = { on = "on", off = "off", failed = "FAILED", waiting = "waiting", stopped = "stopped" }
 
 -- ================================================================== 1 EXTENSIONS
+-- TAB 1 EXTENSIONS: items = every extension; label = its name and status (+ error count).
 local E = { title = "EXTENSIONS", keys = "Space on/off · R reload · Enter edit its code · F edit extension.txt · J its journal" }
 
 function E.items() return needle.extensions.list end
@@ -37,6 +43,11 @@ function E.label(r)
   return r.name, (STATUS[r.status] or r.status) .. (n > 0 and (" · " .. n .. (n == 1 and " error" or " errors")) or "")
 end
 
+-- HOW E.details() WORKS: builds the right side, top to bottom: name and status, about; if failed, why (in the loud
+-- style), where, and the traceback lines that are the extension's own (Needle's own loading lines are left out); else
+-- why it isn't on; errors since it loaded; non-fatal mistakes in extension.txt; what it is (kind, where from, folder,
+-- version, power, load time); kinds it gives; what it needs (each with its status) and who needs it; every hook with
+-- how often it ran/failed; its commands and keys; its timers, watches, glass, docks, keys taken away; its settings.
 function E.details(r)
   local d = {}
   add(d, r.name .. "   " .. (STATUS[r.status] or r.status):upper(), "title")
@@ -157,6 +168,9 @@ function E.details(r)
   return d
 end
 
+-- E.enter(): Enter on a failed extension opens the failing line; otherwise its code (Lua) or its extension.txt.
+-- E.actions: Space turns it on/off (not the menu itself, or you'd lose the menu), R reloads, F opens extension.txt,
+-- J shows only its journal entries.
 local function edit(path, menu) needle.open(path); menu.close() end
 function E.enter(r, menu)
   if r.status == "failed" and r.where and r.where:match(":%d+$") and r.where:sub(1, 1) == "/" then return open_at(r.where, menu) end
@@ -185,6 +199,8 @@ E.actions = {
 tabs[1] = E
 
 -- ================================================================== 2 TOUCH POINTS
+-- TAB 2 TOUCH POINTS: every touch point A-Z; the mark counts how many extensions' hooks are on it (Needle's own
+-- hooks don't count). Details: what it is, its arguments/answer, and every hook on it.
 local P = { title = "TOUCH POINTS", keys = "Every place an extension can change Needle. The number: how many extensions hook it." }
 
 function P.items()
@@ -260,6 +276,8 @@ end
 tabs[2] = P
 
 -- ================================================================== 3 JOURNAL
+-- TAB 3 JOURNAL: the journal, newest first. tabs.journal_filter: nil = all, "errors" = only errors, or an extension's
+-- name = only that one's. Enter opens the place an entry names. X / A switch the filter.
 local J = { title = "JOURNAL", keys = "Enter open the file at its line · X only errors · A everything" }
 tabs.journal_filter = nil
 
@@ -298,6 +316,7 @@ J.actions = {
 tabs[3] = J
 
 -- ================================================================== 4 BRIDGE
+-- TAB 4 BRIDGE: explains program extensions, and lists every call a program can make (from needle.bridge.calls).
 local B = { title = "BRIDGE", keys = "How a program in any language becomes an extension, and what it can ask Needle" }
 function B.items()
   local out = { { kind = "guide" } }
@@ -379,8 +398,11 @@ end
 tabs[4] = B
 
 -- ================================================================== 5 MAKE ONE
+-- TAB 5 MAKE ONE: three "make a new extension" items, then the guides.
 local M = { title = "MAKE ONE", keys = "Enter makes it (or opens that part of the guides on the page): using, inside, pieces, the guide, the reference" }
 local guide_cache
+-- HOW guide() WORKS: reads the five docs/*.md files once (then remembers them) and cuts each at its "## " headings:
+-- each heading becomes one item with its lines and line number (so Enter can open the file right there).
 local function guide()
   if guide_cache then return guide_cache end
   guide_cache = {}
@@ -415,6 +437,9 @@ function M.items()
   return out
 end
 function M.label(it) return it.kind == "new" and ("+ " .. it.title) or it.title, it.kind == "guide" and "guide" or nil end
+-- M.details(): for a "new" item, what will happen; for a guide section, its lines made plain: ``` blocks shown as code,
+-- ### as headings, table rows as name + description, ** and ` marks removed.
+-- M.enter(): a "new" item asks for a name (make.lua); a guide section opens the .md file at that heading.
 function M.details(it)
   local d = {}
   if it.kind == "new" then

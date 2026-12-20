@@ -12,6 +12,9 @@
  *
  * Everything else (the notepad, touch points, extensions, the bridge's messages) is Lua, in lua/.
  */
+// HOW THIS FILE FITS: every .c file in src/ includes this one. It lists each file's functions so the others can
+// call them. Changing a function's shape here means changing it in its .c file AND in every caller.
+// #pragma once = read this file only once per .c file even if included twice.
 #pragma once
 #include <SDL3/SDL.h>
 #include <stdbool.h>

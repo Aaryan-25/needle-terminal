@@ -46,12 +46,21 @@
 -- Lua extensions can add more: needle.bridge.add(name, about, fn [, needs_full_power]).
 -- Calls that need `power: full` in extension.txt: lua (run any Lua inside Needle).
 
+-- HOW THIS FILE FITS: a normal Lua extension. At the bottom it calls needle.extensions.give_kind("program"), so
+-- from then on extensions.lua hands every "program" extension to bridge.start / bridge.stop. Programs are
+-- started with nc.run (programs.c); each tick it reads their lines and acts on them (the `handlers` below).
+-- Each running program's state lives on its extension record (rec): rec.program, rec.inbox (bytes read but
+-- not yet a whole line), rec.outbox (bytes waiting to be sent), rec.panels, rec.marks, rec.looks ...
 local ext = ...
 local touch, journal, settings, commands = needle.touch, needle.journal, needle.settings, needle.commands
 
+-- bridge.calls: what a program may ask for with "call". bridge.running: the records whose program runs now.
 local bridge = { calls = {}, running = {}, PROTOCOL = 1 }
 
 -- ------------------------------------------------------------------ lines
+-- escape(): backslash first (so it isn't doubled again later), then tab -> \t, line break -> \n.
+-- unescape(): the reverse: "\x" becomes the letter x, except \t and \n.
+-- encode(): words -> one line (escaped, joined by tabs, ending in a line break). decode(): the reverse.
 local function escape(s)
   return (tostring(s):gsub("\\", "\\\\"):gsub("\t", "\\t"):gsub("\n", "\\n"))
 end
@@ -72,6 +81,8 @@ end
 -- how a touch point's arguments are sent: a document becomes its path ("(new page)" if it has none); another table
 -- becomes its plain fields as one word, "name=value name=value …" (sorted), so a change says what changed:
 -- doc.changed → "/x.py" "c=3 kind=insert l=2 text=hi to_c=5 to_l=2"
+-- HOW plain() WORKS: turns a Lua value into one word for a program: a document -> its path; another table ->
+-- its simple fields "k=v k=v" in A-Z order (spaces inside written \s); nil -> ""; anything else -> tostring.
 local function plain(v)
   if type(v) == "table" and v.lines then return v.path or "(new page)" end
   if type(v) == "table" then
@@ -92,6 +103,8 @@ end
 -- Lines wait in the program's outbox and go when its pipe has room (tried now, and again every tick).
 -- A program that stops reading can't freeze Needle: past 4 MB waiting, it's stopped as stuck.
 local OUTBOX_MAX = 4 * 1024 * 1024
+-- flush(): sends as much of the outbox as the pipe takes now; the rest stays for the next try.
+-- send(): adds a line to the outbox. If over 4 MB is waiting, the program isn't reading: it is failed and cleaned.
 local function flush(rec)
   if not rec.program or rec.outbox == "" then return end
   local n = rec.program:write(rec.outbox)
@@ -115,6 +128,9 @@ end
 -- A program with `power: normal` may not change Needle's own files or any extension's (else it could write
 -- itself Lua code and be reloaded with full power). While its call runs, saving or editing those is refused.
 -- This is a fence against mistakes and simple tricks, not a wall: only a cage (Mask) is a real wall.
+-- protected(): is the path's folder inside Needle's own folder or the config folder (where extensions live)?
+-- The three hooks below use bridge.calling (the program whose call is running now) to refuse a program
+-- without power: full saving or editing a document there (it could otherwise rewrite an extension's code).
 local function protected(path)
   if not path then return false end
   local dir = path:match("^(.*)/[^/]*$") or "."
@@ -143,6 +159,8 @@ touch.before("doc.remove", no_edit)
 
 -- ------------------------------------------------------------------ the calls a program can make
 -- bridge.add(name, about, fn(rec, args…) → answers…, needs_full)
+-- add(): registers a call. doc(): the document a call works on (doc=<path> sets target_doc, else the page).
+-- doc_named(): finds an open document by its path ("" or "(new page)" = the page shown).
 function bridge.add(name, about, fn, needs_full)
   bridge.calls[name] = { name = name, about = about, fn = fn, full = needs_full, owner = touch.owner }
 end
@@ -153,6 +171,8 @@ local function doc_named(name)
   if name == "" or (name == "(new page)" and not needle.main.doc.path) then return needle.main.doc end
   for _, d in ipairs(needle.docs) do if plain(d) == name then return d end end
 end
+-- THE CALLS: each takes the asking record plus the words after the call's name, and returns answers (words).
+-- An error() inside one becomes "reply <id> error <why>" for the program.
 bridge.add("docs", "→ every open document (its path, or \"(new page)\"); the page shown first", function()
   local out = { plain(needle.main.doc) }
   for _, d in ipairs(needle.docs) do if d ~= needle.main.doc then out[#out + 1] = plain(d) end end
@@ -179,6 +199,10 @@ bridge.add("replace_all", "<words>: the page becomes these words", function(_, t
   d:together(function() d:remove(1, 1, #d.lines, #d.lines[#d.lines] + 1); d:insert(t or "") end)
 end)
 -- A walled program's calls run inside Needle, outside its wall: so what they reach is held to the same wall.
+-- walled(): does this program run inside a bwrap wall? (rec.wall is the description; "no wall..." means not.)
+-- inside(): is the path in that folder (after resolving links)?
+-- may_read(): a walled program may only open files its wall would let it read: its folders, plus home or
+-- everything if extension.txt asked (reads:).
 local function walled(rec) return rec.wall and not rec.wall:find("^no wall") end
 local function inside(path, dir)
   local r, d = nc.real_path(path), nc.real_path(dir) or dir
@@ -214,6 +238,9 @@ end)
 bridge.add("commands", "→ every command's name", function() return table.unpack(commands.names()) end)
 -- A call whose answer comes later (the user has to answer first): the call's function calls bridge.later() and
 -- gets a function to reply with when it knows; the program just waits for its reply as usual.
+-- HOW A LATE ANSWER WORKS: a call that needs to wait (e.g. for you to answer a question) calls bridge.later()
+-- while it runs; that marks the call "deferred" and gives back a reply function, to be called once the answer
+-- is known. The `done` flag makes sure only one reply is ever sent.
 local LATER = setmetatable({}, { __tostring = function() return "bridge.LATER" end })
 function bridge.later()
   local rec, id = bridge.calling, bridge.calling_id
@@ -260,10 +287,13 @@ bridge.add("lua", "<code>: run Lua inside Needle → what it returns (needs powe
 end, true)
 
 -- ------------------------------------------------------------------ one line from a program
+-- THE HANDLERS: one function per first word of a line from a program. Each gets the record and the other words.
 local handlers = {}
 bridge.handlers = handlers                            -- (lua/reference.lua says what each line is)
 function handlers.say(rec, words) needle.say(words or "") end
 function handlers.log(rec, words) journal.add("bridge", rec.name, words or "") end
+-- on: listen to a touch point; each time it happens, send "event <point> <args as words>".
+-- command: make a command that, when run, sends "run <name> <args>". key, setting: as in Lua.
 function handlers.on(rec, point)
   touch.on(point, function(...)
     local args = table.pack(...)
@@ -276,6 +306,10 @@ function handlers.command(rec, name, about)
 end
 function handlers.key(rec, keys, name) needle.key(keys, name) end
 function handlers.setting(rec, name, default, about, kind) rec.api.setting(name, settings.parse(default or ""), about, kind) end
+-- HOW handlers.call() WORKS: unknown call -> error reply (with "did you mean"). Needs power: full and doesn't
+-- have it -> error reply. "doc=<path>" as the first word -> that document (must be open). Then run the call
+-- protected, with bridge.calling set (the fences above use it), and reset afterwards. If it deferred itself, send
+-- nothing now; otherwise reply ok + answers, or error + why.
 function handlers.call(rec, id, what, ...)
   local c = bridge.calls[what]
   if not c then
@@ -302,6 +336,7 @@ function handlers.call(rec, id, what, ...)
   if r[1] then bridge.send(rec, "reply", id, "ok", table.unpack(r, 2, r.n))
   else bridge.send(rec, "reply", id, "error", tostring(r[2])) end
 end
+-- bye: the program says it's done: mark it "stopped" and take away everything it made.
 function handlers.bye(rec)
   rec.status, rec.why = "stopped", "it said bye"
   journal.add("bridge", rec.name, "stopped: it said bye")
@@ -314,6 +349,13 @@ end
 -- While it waits, the program's `call`s are answered (so it can ask for the text first); its other lines wait
 -- for the next tick. A hook of that same program hit while it's being asked is skipped (no deadlock).
 -- No answer in time: Needle goes on the usual way, and the journal says so.
+-- HOW ask() WORKS (Needle waits for a program's answer):
+-- 1. don't ask if it isn't running, is already being asked, or was slow in the last 10 s (just go on).
+-- 2. send "ask <id> ...", then loop until the time limit (bridge.answer_ms): send what's waiting, read what came,
+--    and look at each whole line: the matching "answer <id>" ends the wait; a "call" is answered right away (so
+--    it can ask for the text while deciding); anything else is held for the next tick.
+-- 3. no answer in time: count it, don't ask it again for 10 s, and say so in the journal.
+-- Returns the answer's words (or nil).
 local asked = 0
 local handle
 local function ask(rec, ...)
@@ -361,6 +403,7 @@ local function plain_args(...)
 end
 
 -- a program's answers are words; "true", "false" and "nil" become Lua's (so "stop false why" makes a save fail)
+-- answers(): the words from position `from` on, with "true"/"false"/"nil" turned into Lua's values.
 local function answers(a, from)
   local n = a.n or #a
   local out = { n = n - from + 1 }
@@ -374,6 +417,8 @@ local function answers(a, from)
 end
 
 -- before <point>: Needle asks "ask <id> before <point> <args…>"; answer "go" or "stop [answers…]"
+-- before/replace/action: put a Lua hook on the point that asks the program each time. before: "stop" stops it.
+-- replace: "done" means the program did it (its answers are used); anything else (or no answer) -> the usual way.
 function handlers.before(rec, point)
   touch.before(point, function(...)
     local a = ask(rec, "before", point, plain_args(...))
@@ -410,12 +455,16 @@ function handlers.emit(rec, name, ...) touch.emit(name, ...) end
 -- Needle tells it: panel-size <name> <w> <h> · panel-mouse <name> <down/up/move> <x> <y> <button> <clicks>
 --                  panel-wheel <name> <dx> <dy> · panel-text <name> <letters> · panel-key <name> <keys>
 -- (x, y are inside the panel: 0, 0 is its top-left corner)
+-- A Panel is a View that draws what a program sent. panel_of(): this program's panel by name (or nil).
 local Panel = needle.View:extend()
 Panel.name = "program panel"
 local function panel_of(rec, name)
   rec.panels = rec.panels or {}
   return rec.panels[name]
 end
+-- HOW Panel:draw() WORKS: if its size changed since last told, tell the program (panel-size). Paint the background,
+-- then each op in order: clear, rect, text, picture (loaded once and kept until the file changes), pixels (base64
+-- decoded into a picture, kept until the data changes). Positions are relative to the panel's top-left.
 function Panel:draw(x, y, w, h)
   if self.w_sent ~= w or self.h_sent ~= h then
     self.w_sent, self.h_sent = w, h
@@ -456,12 +505,15 @@ function Panel:draw(x, y, w, h)
     end
   end
 end
+-- The panel's mouse/wheel/letters go to the program, with x, y made relative to the panel.
 function Panel:mouse(kind, mx, my, button, clicks)
   bridge.send(self.rec, "panel-mouse", self.pname, kind, mx - self.x, my - self.y, button or 0, clicks or 0)
 end
 function Panel:wheel(dx, dy) bridge.send(self.rec, "panel-wheel", self.pname, dx, dy) end
 function Panel:text(t) bridge.send(self.rec, "panel-text", self.pname, t) end
 
+-- panel: make the panel the first time, then dock it (side and size may change each time).
+-- draw: replace the panel's ops with the new ones, and forget pictures no longer used.
 function handlers.panel(rec, name, side, size)
   local p = panel_of(rec, name)
   if not p then
@@ -482,6 +534,7 @@ function handlers.draw(rec, name, ...)
   nc.redraw()
 end
 -- overlay <name>: the same kind of view, over the whole window (like the menu); overlay-close <name>
+-- overlay: the same kind of panel, shown over the whole window. overlay-close: removes it.
 function handlers.overlay(rec, name)
   local p = panel_of(rec, name)
   if not p then
@@ -501,6 +554,9 @@ end
 --   mark <doc> <line> <from col> <to col> <underline|box|back> <colour>   (doc: its path; "" the page shown)
 --   margin <doc> <line> <colour> <words>     a word or sign in the margin of that line
 --   marks-clear <doc>                        takes away all of this program's marks on it
+-- MARKS: each program keeps its own marks per document (by path). each_mark() finds every running program's marks
+-- for one line. The two hooks draw them after Needle draws the line (underline, box, or a see-through background)
+-- and in the margin.
 local function marks_of(rec, d)
   local key = plain(d == "" and needle.main.doc or doc_named(d) or { lines = true, path = d })
   rec.marks = rec.marks or {}
@@ -548,6 +604,9 @@ end)
 -- change (then it's drawn the usual way again, until the program sends a new look).
 --   line-look <doc> <line> <from col> <to col> <colour> [<from> <to> <colour> …]   colours for parts of the line
 --   cursor-look <bar|block|underline|usual> [colour]                                 how the cursor looks
+-- LINE LOOKS: a program sends colours for parts of a line; it is kept together with the line's text at that moment.
+-- While the line's text is unchanged, the replace hook below draws the line, then repaints those parts in colour.
+-- Once the line is edited, it's drawn the usual way until the program sends a new look.
 local function looks_of(rec, d)
   local key = plain(d == "" and needle.main.doc or doc_named(d) or { lines = true, path = d })
   rec.looks = rec.looks or {}
@@ -586,6 +645,7 @@ touch.replace("page.draw_line", function(original, view, doc, l, x, y)
   end
   return original(view, doc, l, x, y)
 end)
+-- cursor-look: the first running program that set a cursor shape decides how it's drawn (block, underline, bar).
 touch.replace("page.draw_cursor", function(original, view, doc, x, y, h)
   for rec in pairs(bridge.running) do
     local c = rec.cursor
@@ -601,6 +661,8 @@ touch.replace("page.draw_cursor", function(original, view, doc, x, y, h)
   return original(view, doc, x, y, h)
 end)
 
+-- panel-keys: which keys the panel wants ("*" = all keys that aren't typing; "-x" = leave x to Needle).
+-- panel-close: undock it and give the keyboard back to the page if it had it.
 handlers["panel-keys"] = function(rec, name, ...)
   local p = panel_of(rec, name)
   if p then
@@ -618,6 +680,8 @@ end
 -- that isn't typing a letter (those come as panel-text), except the ones Needle keeps (Ctrl+Shift+Escape),
 -- keys bound to the program's own commands (so its own "leave" key still works), and ones it leaves to
 -- Needle with a "-": "-ctrl+," or "-ctrl+shift+*" (every key that starts so). Keys named exactly always win.
+-- HOW not_for_panel() WORKS (with "*"): a key is NOT sent to the panel if it is excluded with "-", if it is a typed
+-- letter or space (those arrive as panel-text), or if it is bound to one of the program's own commands.
 local function not_for_panel(keys, p)
   for _, n in ipairs(p.not_keys or {}) do                -- "-ctrl+," leaves that key to Needle; "-ctrl+shift+*" all of them
     if n == keys or (n:sub(-1) == "*" and keys:sub(1, #n - 1) == n:sub(1, -2)) then return true end
@@ -631,6 +695,8 @@ local function not_for_panel(keys, p)
   end
   return false
 end
+-- Before Needle handles a key: if a program panel has the keyboard (or a program overlay is on top), nothing is
+-- being asked, and the panel wants this key, send it to the program and STOP Needle from using it.
 touch.before("key", function(keys)
   local p = needle.focus
   local top = needle.views.top()
@@ -641,6 +707,8 @@ touch.before("key", function(keys)
   end
 end)
 
+-- handle(): one line from a program: count it, split it, find the handler for its first word (unknown -> journal
+-- with a hint), and run it guarded AS the program's extension (so what it makes is owned by it).
 function handle(rec, line)
   rec.heard = (rec.heard or 0) + 1
   local words = bridge.decode(line)
@@ -661,7 +729,13 @@ end
 -- libraries (read-only), its own folder and its data folder, an empty /tmp, and no network. extension.txt can
 -- ask for more: `network: yes`, `reads: home` (your home folder, read-only) or `reads: everything` (read-only).
 -- Setting bridge.wall: auto (a wall when bwrap is there), on (never start a program without one), off.
+-- have_bwrap(): asks the shell whether the bwrap program exists.
 local function have_bwrap() return os.execute("command -v bwrap >/dev/null 2>&1") == true end
+-- HOW wall_for() WORKS: returns (bwrap's words, description), or (nil, why: run without a wall), or (false, why:
+-- refuse to run). bridge.wall=off -> no wall. wall: no -> no wall, unless bridge.wall=on (refuse). No bwrap -> no
+-- wall, unless bridge.wall=on (refuse). Otherwise build bwrap's words: everything private, no environment, a fresh
+-- /proc /dev /tmp; system folders read-only (or all files / home if asked); its own folder read-only; its data
+-- folder writable; the SDK; needle itself for walled Lua; network only if asked; a few variables; then "--".
 function bridge.wall_for(rec)
   local mode = tostring(settings.get("bridge.wall") or "auto")
   if mode == "off" then return nil, "no wall (bridge.wall is off)" end
@@ -706,6 +780,10 @@ function bridge.wall_for(rec)
   return argv, what
 end
 
+-- HOW start() WORKS: reset its restart count (unless this IS a restart) -> make its data folder -> decide the wall
+-- (false = refuse) -> the environment it gets (NEEDLE_* and the SDK paths) -> with a wall: bwrap's words, the
+-- environment as --setenv (bwrap clears the rest), then "--" -> then `sh -c <run line>` -> start it, set up
+-- its inbox/outbox/panels, mark it running, and send "hello".
 function bridge.start(rec)
   if not rec.restarting then rec.restarts = 0 end       -- you turned it on: it gets its starts again back
   nc.make_folder(nc.config_dir .. "/data"); nc.make_folder(nc.config_dir .. "/data/" .. rec.name)
@@ -735,6 +813,7 @@ function bridge.start(rec)
   return true
 end
 
+-- stop(): forget the program first (so nothing else uses it), say "bye", then close it (stops and collects it).
 function bridge.stop(rec, why)
   if not rec.program then return end
   local p = rec.program
@@ -746,6 +825,7 @@ function bridge.stop(rec, why)
 end
 
 -- remove the calls an extension added (it's turned off)
+-- remove_owner(): calls a Lua extension added go when that extension goes off.
 function bridge.remove_owner(owner)
   for name, c in pairs(bridge.calls) do if c.owner == owner then bridge.calls[name] = nil end end
 end
@@ -753,6 +833,8 @@ end
 -- lines in a buffer → handled; what's left (no line break yet) stays. At most `max` lines now.
 -- The lines are taken out of the buffer before any is handled: a handler that asks the same program something
 -- reads the buffer again, and must find only what came after (never a line handled twice).
+-- lines_of(): cut up to `max` whole lines off the front of a buffer; with `final` (the program ended), also the
+-- last unfinished words. The buffer is updated BEFORE any line is handled (see the note above).
 local function lines_of(rec, field, each, max, final)
   local buf, from, take = rec[field], 1, {}
   while #take < max do
@@ -770,6 +852,10 @@ end
 
 -- every tick: send what waits, read what each program said, and notice programs that ended.
 -- At most 500 lines per program per tick, so one that floods can't stall Needle (the rest come next tick).
+-- HOW THE TICK WORKS, per running program: send what waits -> ask if it's alive (first, so its last words are
+-- still read) -> read its output -> handle lines held during an ask, then up to 500 new lines -> its error
+-- output goes to the journal line by line -> if it ended: exit code 0 = "stopped"; otherwise "failed", and if it
+-- has restarts left (bridge.restarts), reload it after 1 s. Either way, clean away what it made.
 touch.on("tick", function()
   local now = {}
   for rec in pairs(bridge.running) do now[#now + 1] = rec end   -- (a copy: handlers may start or stop programs)
@@ -820,6 +906,8 @@ touch.on("tick", function()
 end)
 
 -- ------------------------------------------------------------------ giving Needle the kind "program"
+-- From here on, extensions with kind "program" are started/stopped by the bridge. A program without power: full
+-- may not replace Needle's core points (this check is removed when the bridge goes off).
 needle.extensions.give_kind("program", {
   about = "a program in any language, started with `run:` and talking through the bridge",
   start = function(rec) return bridge.start(rec) end,
@@ -838,6 +926,8 @@ ext.cleanup(function()
 end)
 
 -- a program hears at once when one of its own settings changes
+-- A program hears when one of ITS settings ("<name>.x") changes, as "setting x <value>". When the bridge goes off
+-- or Needle ends, every program is stopped.
 touch.on("setting.changed", function(name, value)
   for rec in pairs(bridge.running) do
     local short = name:sub(#rec.name + 2)

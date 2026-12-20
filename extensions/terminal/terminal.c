@@ -21,6 +21,10 @@
  *
  * Not here (on purpose, for now): mouse reporting to programs, underline and italics drawn, the rare codes.
  * `./terminal --feed COLS ROWS < bytes` runs part 2 alone and prints the screen: for tests (tests/terminal_screen.lua). */
+// HOW THIS FILE FITS: a separate program (built by `make`). The bridge (extensions/bridge/init.lua) starts it,
+// because extension.txt says kind: program. It never touches Needle's memory: it only reads lines on its input
+// (stdin) and writes lines on its output (stdout), as described in the bridge. It has NO wall (wall: no) because
+// your shell must be able to do everything you can.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -47,12 +51,15 @@ static const char FULL[] = "full";         /* the view over the whole window */
 
 static char NAME[64] = "terminal";       /* this extension's name (NEEDLE_EXTENSION) */
 
+// now(): seconds from a clock that only goes forward.
 static double now(void) {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec + t.tv_nsec / 1e9;
 }
 
 /* a growing string */
+// Buf: text that grows as needed. buf_add() doubles the room when full and always keeps a 0 at the end.
+// buf_fmt(): like printf into the Buf (at most 511 letters at a time).
 typedef struct { char *s; size_t n, cap; } Buf;
 static void buf_add(Buf *b, const char *s, size_t n) {
     if (b->n + n + 1 > b->cap) {
@@ -68,6 +75,7 @@ static void buf_fmt(Buf *b, const char *fmt, ...) {
     if (n > 0) buf_add(b, tmp, (size_t) n < sizeof tmp ? (size_t) n : sizeof tmp - 1);
 }
 /* a codepoint as UTF-8 */
+// utf8(): writes one letter number as 1-4 UTF-8 bytes (the more bits it needs, the more bytes), returns how many.
 static int utf8(uint32_t c, char *out) {
     if (c < 0x80) { out[0] = c; return 1; }
     if (c < 0x800) { out[0] = 0xc0 | c >> 6; out[1] = 0x80 | (c & 63); return 2; }
@@ -78,6 +86,9 @@ static int utf8(uint32_t c, char *out) {
 
 /* ================================================================== TALKING TO NEEDLE */
 /* Words in a line are split by TABs; inside a word a tab is \t, a line break \n, a backslash \\. */
+// word_add(): adds a word, escaped the bridge's way (\\ \t \n). out_line(): adds the line break and writes the
+// whole line to Needle, retrying if the pipe is busy; if Needle is gone, this program exits.
+// send(): builds one line from its words (the list ends with NULL) and writes it.
 static void word_add(Buf *b, const char *w) {
     for (; *w; w++) {
         if (*w == '\\') buf_add(b, "\\\\", 2);
@@ -106,10 +117,14 @@ static void send(const char *first, ...) {
     out_line(&b);
 }
 
+// Line: one line from Needle, split into words. inbuf: bytes read but not yet a whole line.
+// queue: lines that arrived while waiting for a reply; they are handled later, in order.
 typedef struct { char **w; int n; } Line;
 static Buf inbuf;                        /* bytes from Needle not yet made into lines */
 static Line *queue; static int nqueue, capqueue;   /* lines heard while waiting for a reply */
 
+// split(): cuts the line at each tab and unescapes each word IN PLACE (the words point into the same memory,
+// so line_free frees the first word's memory, which is the whole line).
 static Line split(char *s) {             /* one line → its words (unescaped, in place) */
     Line l = { 0 };
     int cap = 8; l.w = malloc(cap * sizeof *l.w);
@@ -132,6 +147,8 @@ static Line split(char *s) {             /* one line → its words (unescaped, i
     return l;
 }
 /* the next whole line from what's been read, or false */
+// next_line(): if inbuf holds a whole line, copy it out, remove it from inbuf, and split it.
+// read_needle(): reads what Needle sent (waiting first if asked); false means Needle closed the pipe.
 static bool next_line(Line *out) {
     char *nl = inbuf.s ? memchr(inbuf.s, '\n', inbuf.n) : NULL;
     if (!nl) return false;
@@ -154,6 +171,9 @@ static bool read_needle(bool wait) {
 }
 
 /* Ask Needle something and wait: the words after "ok", or NULL (refused). The answer lasts until the next call. */
+// HOW call() WORKS: send "call <id> <what> <args>", with a new id each time; then read lines until the one
+// "reply <id> ..." arrives. Other lines meanwhile are queued, not lost. "ok" -> the words after it; else NULL.
+// The answer lives in `reply` and is only valid until the next call (it is freed then).
 static Line reply;
 static char **call(int *n, const char *what, ...) {
     static int ids;
@@ -183,6 +203,8 @@ static char **call(int *n, const char *what, ...) {
 static void say(const char *words) { send("say", words, NULL); }
 
 /* ================================================================== SETTINGS */
+// SETTINGS: each is asked from Needle the first time it is needed and kept in conf[]; when Needle says a setting
+// changed, forget_setting() drops the kept value so the next use asks again. In --feed mode nothing is asked.
 static const char *DEFAULTS[][2] = {
     { "shell", "" }, { "height", "280" }, { "scrollback", "5000" },
     { "foreground", "#d8d8d8" }, { "background", "#101014" }, { "cursor", "#e8c060" },
@@ -212,6 +234,8 @@ static void forget_setting(const char *name) {
 }
 
 /* ================================================================== THE SCREEN */
+// HOW A COLOUR IS STORED in 32 bits: 0 = "the default"; top byte 0x01 + a number 0-15 = one of the 16 named
+// colours; top byte 0x02 + 24 bits = an exact red-green-blue colour.
 /* A cell: a letter and its look. A colour is 0 (the default), an index (one of the 16 named colours), or RGB. */
 #define C_DEF 0u
 #define C_IDX 0x01000000u
@@ -224,6 +248,9 @@ typedef struct { Cell *c; int cols; } Row;   /* a row kept in the scrollback */
 
 typedef struct { int x, y; bool wrapnext, origin; Cell pen; int cs[2], gl; } Saved;
 
+// T = the whole terminal screen state. The main screen and the "alt" screen (full-screen programs use it) are
+// each cols x rows cells; buf points at the one shown. The scrollback is a RING: hist_start is where the oldest
+// row sits, and it wraps around, so adding a row when full only overwrites the oldest one (no shifting).
 static struct {
     int cols, rows;
     Cell *main, *alt, *buf;              /* buf: the screen shown (main, or alt while a full-screen program runs) */
@@ -239,9 +266,12 @@ static struct {
     Row *hist; int hist_max, hist_len, hist_start;   /* the scrollback, a ring */
 } T;
 
+// blank(): an empty cell keeping the current background (that's how terminals erase). row(y): the cells of row y.
 static Cell blank(void) { return (Cell) { ' ', C_DEF, T.pen.bg, 0 }; }   /* erasing keeps the background */
 static Cell *row(int y) { return T.buf + (size_t) y * T.cols; }
 
+// hist_push(): copy a row into the scrollback; when full, free the oldest and put it in its place.
+// hist_at(i): the i-th row, 0 = oldest. hist_clear(): free all.
 static void hist_push(const Cell *c, int cols) {
     if (T.hist_max <= 0) return;
     Row r = { malloc(sizeof(Cell) * cols), cols };
@@ -254,6 +284,7 @@ static void hist_clear(void) {
     for (int i = 0; i < T.hist_len; i++) free(hist_at(i)->c);
     T.hist_len = T.hist_start = 0;
 }
+// hist_resize(): a new scrollback size: copies over the NEWEST rows that fit, frees the rest.
 static void hist_resize(int max) {        /* a new scrollback length: the newest rows stay */
     if (max < 0) max = 0;
     Row *h = calloc(max ? max : 1, sizeof *h);
@@ -267,6 +298,9 @@ static void hist_resize(int max) {        /* a new scrollback length: the newest
 
 static void clear_cells(Cell *c, int n) { Cell b = blank(); for (int i = 0; i < n; i++) c[i] = b; }
 
+// reset_tabs(): a tab stop every 8 columns.
+// screen_reset(): everything back to the start: plain colours, cursor top-left, whole-screen scroll region, modes
+// off, both screens cleared. screen_init(): makes the two screens and the scrollback, then resets.
 static void reset_tabs(void) {
     free(T.tabs); T.tabs = calloc(T.cols, 1);
     for (int i = 8; i < T.cols; i += 8) T.tabs[i] = 1;
@@ -292,6 +326,9 @@ static void screen_init(int cols, int rows, int scrollback) {
 }
 
 /* scroll the region up by n: its top rows go (into the scrollback, when the region is the whole main screen) */
+// scroll_up(n): the rows of the scroll region move up n; the top rows are pushed into the scrollback only if the
+// region starts at the top of the MAIN screen (a full-screen program's scrolling isn't history); new blank rows at
+// the bottom. scroll_down(n): the opposite, nothing saved.
 static void scroll_up(int n) {
     int h = T.bot - T.top + 1;
     if (n > h) n = h;
@@ -308,6 +345,9 @@ static void scroll_down(int n) {
     clear_cells(row(T.top), T.cols * n);
 }
 
+// go(): move the cursor, never outside the screen. go_in_region(): if the cursor is inside the scroll region,
+// up/down moves stop at the region's edges.
+// index_down(): line feed: at the region's bottom, scroll; else one row down. index_up(): the reverse.
 static void go(int x, int y) {            /* move the cursor, kept on the screen */
     T.wrapnext = false;
     T.x = x < 0 ? 0 : x >= T.cols ? T.cols - 1 : x;
@@ -322,6 +362,7 @@ static void index_down(void) { T.wrapnext = false; if (T.y == T.bot) scroll_up(1
 static void index_up(void) { T.wrapnext = false; if (T.y == T.top) scroll_down(1); else if (T.y > 0) T.y--; }
 
 /* the DEC line-drawing letters (ESC ( 0): what `j` .. `x` become */
+// dec_graphics(): the old "line drawing" letters: when that set is on, j..x etc. become box corners and lines.
 static uint32_t dec_graphics(uint32_t c) {
     static const uint16_t map[] = {      /* 0x5f .. 0x7e */
         0x00a0, 0x25c6, 0x2592, 0x2409, 0x240c, 0x240d, 0x240a, 0x00b0, 0x00b1, 0x2424, 0x240b, 0x2518, 0x2510,
@@ -331,6 +372,11 @@ static uint32_t dec_graphics(uint32_t c) {
 }
 
 /* a letter at the cursor */
+// HOW put() WORKS (a letter arrives): line-drawing set? translate -> how many columns wide (0 = an accent that joins
+// the letter before: skipped) -> if the last letter filled the row, wrap first -> a 2-wide letter at the last
+// column wraps (or is dropped without autowrap) -> in insert mode, push the rest of the row right -> if it
+// overwrites half of a wide letter, blank the other half -> write it (a 2-wide letter also marks the next cell
+// as its second half) -> move the cursor; at the end of a row, stay and remember to wrap next time.
 static void put(uint32_t c) {
     if (T.cs[T.gl] == 1) c = dec_graphics(c);
     int w = wcwidth((wchar_t) c);
@@ -355,6 +401,9 @@ static void put(uint32_t c) {
 
 /* the size changes: fewer rows push the top ones into the scrollback only as far as needed to keep the cursor
  * on screen (the rest come off the bottom); no rewrapping of long lines */
+// HOW screen_resize() WORKS: when getting shorter, the top rows go into the scrollback only as far as needed to keep
+// the cursor on screen. Both screens are copied into new blank ones (cut on the right if narrower). Scroll region
+// and tabs are reset. Long lines are NOT re-wrapped.
 static void screen_resize(int cols, int rows) {
     if (cols == T.cols && rows == T.rows) return;
     int cut = rows < T.rows && T.y > rows - 1 ? T.y - (rows - 1) : 0;
@@ -377,6 +426,8 @@ static void screen_resize(int cols, int rows) {
     reset_tabs();
 }
 
+// erase_display(how): 0 = cursor to the end of the screen, 1 = start to the cursor, 2 = all, 3 = all + scrollback.
+// erase_line(how): the same, within the cursor's row.
 static void erase_display(int how) {
     if (how == 0) { clear_cells(row(T.y) + T.x, T.cols - T.x); if (T.y + 1 < T.rows) clear_cells(row(T.y + 1), T.cols * (T.rows - T.y - 1)); }
     else if (how == 1) { clear_cells(row(0), T.cols * T.y); clear_cells(row(T.y), T.x + 1); }
@@ -389,6 +440,7 @@ static void erase_line(int how) {
     else clear_cells(row(T.y), T.cols);
 }
 
+// save/restore_cursor(): position, wrap state, origin mode, colours and letter sets (ESC 7 / ESC 8).
 static void save_cursor(Saved *s) { *s = (Saved) { T.x, T.y, T.wrapnext, T.origin, T.pen, { T.cs[0], T.cs[1] }, T.gl }; }
 static void restore_cursor(Saved *s) {
     go(s->x, s->y); T.wrapnext = s->wrapnext; T.origin = s->origin; T.pen = s->pen;
@@ -396,6 +448,8 @@ static void restore_cursor(Saved *s) {
 }
 
 /* full-screen programs (less, htop, menus) draw on the other screen, and leave yours as it was */
+// enter_alt()/leave_alt(): switch to the other screen (cleared on the way in) and back. With keep_cursor (mode 1049)
+// the cursor is saved on entry and restored on leaving, so your prompt is where it was.
 static void enter_alt(bool keep_cursor) {
     if (T.in_alt) return;
     if (keep_cursor) save_cursor(&T.saved_alt);
@@ -409,6 +463,11 @@ static void leave_alt(bool keep_cursor) {
 }
 
 /* ================================================================== READING THE SHELL */
+// HOW READING WORKS: the shell's bytes go through a small "state machine". `state` says what is being read:
+// GROUND (normal letters), ESC (just saw the Escape byte), ESC_INT (ESC + a middle letter), CSI ("ESC [": numbers
+// separated by ";" then a final letter), OSC/STR (a text, e.g. the window title, read and thrown away).
+// par[]/npar: the numbers of a CSI. csi_mark: a "?" or ">" before them. u8/u8_need: a UTF-8 letter in pieces.
+// answer(): how the screen replies to questions (to the shell normally; to nothing in --feed mode).
 static void (*answer)(const char *bytes, size_t n);   /* the screen answers questions ("where's the cursor?") */
 
 static enum { GROUND, ESC, ESC_INT, CSI, OSC, STR } state;
@@ -417,9 +476,14 @@ static int par[32], npar; static bool par_some; static char csi_mark, csi_int;
 static bool str_esc;                     /* an ESC seen inside a string: the next "\" ends it */
 static uint32_t u8; static int u8_need;  /* a letter coming in pieces */
 
+// P(i, dflt): the i-th number, or dflt if missing or 0. P0(i): the i-th number, 0 if missing.
 static int P(int i, int dflt) { return i < npar && par[i] > 0 ? par[i] : dflt; }   /* a parameter, 0 = default */
 static int P0(int i) { return i < npar ? par[i] : 0; }
 
+// HOW sgr() WORKS ("ESC [ ... m", colours and styles): no numbers or 0 -> back to plain. 1/22 bold on/off, 7/27
+// reverse on/off, 30-37/40-47 the 8 colours (letters/background), 90-97/100-107 the bright 8, 39/49 default.
+// 38/48 then 5;n -> one of 256 colours (0-15 named, 16-231 a 6x6x6 colour cube, 232-255 greys);
+// 38/48 then 2;r;g;b -> an exact colour. Anything else is ignored.
 static void sgr(void) {
     if (npar == 0) { T.pen.fg = T.pen.bg = C_DEF; T.pen.at = 0; return; }
     for (int i = 0; i < npar; i++) {
@@ -455,6 +519,9 @@ static void sgr(void) {
     }
 }
 
+// set_mode() ("ESC [ ? n h" = on, "l" = off): 1 arrow keys in "application" form, 6 positions relative to the scroll
+// region, 7 wrap at the end of rows, 25 show the cursor, 47/1047/1049 the other screen, 2004 bracketed paste;
+// without "?": 4 insert mode.
 static void set_mode(bool on) {
     for (int i = 0; i < npar; i++) {
         int m = par[i];
@@ -470,6 +537,11 @@ static void set_mode(bool on) {
     }
 }
 
+// HOW csi() WORKS: the final letter f decides. Codes with ">" or "=" marks are ignored (except "c").
+// @ insert blanks, A-F and G/H/d move the cursor, I/Z tab forward/back, J/K erase screen/line, L/M insert/delete
+// rows, P delete letters, S/T scroll, X erase letters, b repeat, c "who are you", g clear tabs, h/l modes,
+// m colours, n reports ("are you ok", "where is the cursor"), r set the scroll region, s/u save/restore cursor.
+// n = the first number (1 if missing): how many.
 static void csi(char f) {
     char out[64];
     if (csi_mark && csi_mark != '?' && f != 'c') return;     /* CSI > … and CSI = …: not ours (but DA2 below) */
@@ -536,6 +608,8 @@ static void csi(char f) {
     }
 }
 
+// esc(): after "ESC ( " or "ESC ) " choose the plain or line-drawing letters; "ESC # 8" fills the screen with E.
+// Plain ESC codes: 7/8 save/restore cursor, D/E/M line feed / new line / reverse line feed, H set a tab, c reset.
 static void esc(char f) {
     if (state == ESC_INT) {
         if (esc_int == '(' || esc_int == ')') T.cs[esc_int == ')'] = f == '0' ? 1 : 0;
@@ -555,6 +629,8 @@ static void esc(char f) {
     }
 }
 
+// control(): the control bytes under 32: backspace, tab (to the next tab stop), line feed (10, 11, 12),
+// carriage return (start of the row), and 14/15 switch letter sets.
 static void control(uint8_t c) {           /* the C0 letters: they act wherever they come */
     switch (c) {
     case 8: if (T.x > 0) go(T.x - 1, T.y); else T.wrapnext = false; break;   /* backspace */
@@ -567,6 +643,11 @@ static void control(uint8_t c) {           /* the C0 letters: they act wherever 
 }
 
 /* everything the shell writes comes through here */
+// HOW feed() WORKS, byte by byte: inside a title text -> skip until its end (BEL, or ESC \) -> finishing a UTF-8
+// letter -> put it (a broken one becomes U+FFFD) -> ESC starts an escape -> 0x18/0x1A cancel one -> control
+// bytes act at once, even in the middle of an escape -> then by state: GROUND puts letters (starting UTF-8
+// ones), ESC picks what comes next, CSI collects digits/";"/marks until the final letter, then runs csi().
+// Numbers are capped at 99999 and at 32 numbers, so garbage can't overflow anything.
 static void feed(const uint8_t *s, size_t len) {
     for (size_t i = 0; i < len; i++) {
         uint8_t b = s[i];
@@ -621,6 +702,8 @@ static void feed(const uint8_t *s, size_t len) {
 }
 
 /* ================================================================== DRAWING */
+// The 16 named colours as RGB. colour(): a cell's colour as "#rrggbb": default -> the setting; named -> the
+// palette (bold letters get the bright version); exact -> as is.
 static const uint32_t PALETTE[16] = {      /* the 16 named colours */
     0x1c1c1c, 0xd75f5f, 0x87af5f, 0xd7af5f, 0x5f87d7, 0xaf87d7, 0x5fafaf, 0xc8c8c8,
     0x6c6c6c, 0xff8787, 0xafd787, 0xffd787, 0x87afff, 0xd7afff, 0x87d7d7, 0xffffff };
@@ -634,6 +717,9 @@ static void colour(uint32_t c, const char *dflt, bool bold, char *out) {
     snprintf(out, 8, "#%06x", rgb);
 }
 
+// S = the program's own state: the shell (fd = its pty, pid), measured letter size, the panel size, how far scrolled
+// back, when the next picture is due, the mouse selection (rows counted over scrollback + screen), and where it's
+// shown (the panel, the full view, or nowhere). soon(): asks for a picture in 1/60 s (at most one pending).
 static struct {
     int fd; pid_t pid;
     int cw, lh;                          /* a letter's width and a line's height, in pixels (measured) */
@@ -648,12 +734,16 @@ static struct {
 static void soon(void) { if (!S.draw_at && S.where) S.draw_at = now() + 1.0 / 60; }
 
 /* row r of everything (the scrollback, then the screen): its cells and how many */
+// abs_row(r): row r counting the scrollback first, then the screen. first_shown(): which of those rows is at the
+// top of the panel, given how far you scrolled back.
 static Cell *abs_row(int r, int *cols) {
     if (r < T.hist_len) { Row *h = hist_at(r); *cols = h->cols; return h->c; }
     *cols = T.cols; return row(r - T.hist_len);
 }
 static int first_shown(void) { if (S.scrolled > T.hist_len) S.scrolled = T.hist_len; return T.hist_len - S.scrolled; }
 
+// picked_span(): the mouse selection, start first (a drag can go backwards); nothing if start == end.
+// in_span(): is a cell inside it (end not included)?
 static bool picked_span(int a[2], int b[2]) {
     if (!S.picked) return false;
     int *p = S.pick, *q = S.pick + 2;
@@ -666,6 +756,12 @@ static bool in_span(int a[2], int b[2], int r, int c) {
     return (r > a[0] || (r == a[0] && c >= a[1])) && (r < b[0] || (r == b[0] && c < b[1]));
 }
 
+// HOW draw() WORKS: build ONE "draw" line for the bridge: clear with the background, then for each row on screen:
+// group neighbouring cells with the same colours into a "run", and for each run send a rect (only if its background
+// isn't the default) and a text (trailing spaces dropped when they'd be invisible). Selected cells swap colours,
+// reversed cells swap colours, the second half of a wide letter is skipped, and a non-ASCII letter ends its run
+// (so wide letters are placed by column, not by the font's width). Then the cursor (see-through block, only when
+// not scrolled back) and, when scrolled back, the "N lines back" note in the top-right corner.
 static void draw(void) {
     S.draw_at = 0;
     if (!S.where) return;
@@ -720,6 +816,8 @@ static void draw(void) {
     out_line(&b);
 }
 
+// picked_text(): the selected cells as text: rows joined by line breaks, second halves of wide letters skipped,
+// trailing spaces of each row removed.
 static void picked_text(Buf *out) {
     int a[2], b[2];
     if (!picked_span(a, b)) return;
@@ -741,6 +839,11 @@ static void picked_text(Buf *out) {
 static void shell_write(const char *data, size_t n);
 
 /* keys as Needle names them ("ctrl+shift+up", "return", "keypad-5") → the bytes a terminal sends */
+// HOW key_bytes() WORKS (a key name -> what a real terminal would send): split off ctrl/alt/shift (xterm numbers
+// them 1 + shift + 2*alt + 4*ctrl) -> keypad keys -> Return, Backspace, Tab (Shift+Tab = ESC [ Z), Escape ->
+// arrows/Home/End (with modifiers: ESC [ 1 ; m X; "application keys" mode: ESC O X) -> Insert/Delete/PageUp/Down,
+// F5-F12 (ESC [ n ~) -> F1-F4 (ESC O P..S) -> Ctrl+letter = the letter's control byte, Ctrl+some signs ->
+// Alt+letter = ESC then the letter. Returns how many bytes, 0 = nothing to send (plain typing comes as text).
 static int key_bytes(const char *keys, char *out) {
     char k[64]; snprintf(k, sizeof k, "%s", keys);
     bool ctrl = false, alt = false, shift = false;
@@ -803,6 +906,8 @@ static void hide(void);
 
 static bool alive(void) { return S.fd >= 0; }
 
+// shell_write(): write everything to the shell's pty, waiting a little whenever it's full.
+// measure(): asks Needle how wide "M" is and how tall a line is (the terminal uses one width for every column).
 static void shell_write(const char *data, size_t n) {
     while (S.fd >= 0 && n) {
         ssize_t k = write(S.fd, data, n);
@@ -820,6 +925,10 @@ static void measure(void) {
     if (r && n >= 2 && atoi(r[0]) > 0 && atoi(r[1]) > 0) { S.cw = atoi(r[0]); S.lh = atoi(r[1]); }
 }
 
+// HOW start() WORKS: measure -> which shell (the setting, trimmed; else $SHELL; else /bin/sh) -> which folder
+// (the open file's folder, if it can be entered; else home) -> forkpty: makes the pretend terminal and a copy of
+// this program attached to it -> the copy removes Needle's own variables, sets TERM, goes to the folder, and becomes
+// the shell -> this side makes the pty non-blocking, resets the screen and sets its size.
 static void start(void) {
     measure();
     char shell[512]; snprintf(shell, sizeof shell, "%s", setting("shell"));
@@ -855,6 +964,8 @@ static void start(void) {
     resize();
 }
 
+// ended(): the shell is gone: close the pty, collect the shell, hide the panel, say so.
+// heard(): read what the shell wrote (nothing yet: return; closed: ended) and feed it to the screen.
 static void ended(void) {
     if (S.fd >= 0) close(S.fd);
     if (S.pid > 0) waitpid(S.pid, NULL, 0);
@@ -872,6 +983,8 @@ static void heard(void) {
     soon();
 }
 
+// resize(): how many columns/rows fit in the panel (at least 2x1); if changed, resize the screen and tell the
+// shell's pty the new size (programs like vim then redraw to fit).
 static void resize(void) {
     if (S.w <= 0 || S.h <= 0) return;
     int cols = (S.w - 2 * PAD) / (S.cw > 0 ? S.cw : 1), rows = (S.h - 2 * PAD) / (S.lh > 0 ? S.lh : 1);
@@ -883,10 +996,15 @@ static void resize(void) {
 }
 
 /* ---------------------------------------------------------------- where it's shown */
+// focus_it(): ask Needle to give this panel the keyboard. focused(): does one of its panels have it?
 static void focus_it(void) { call(NULL, "focus", S.where, NULL); }
 /* does one of its panels have the keyboard? (Needle answers with that panel's name, or nothing) */
 static bool focused(void) { int n; char **r = call(&n, "focused", NULL); return r && n > 0 && r[0][0]; }
 
+// show(): hide whatever is shown, then open the bottom panel (at the height setting) or the full-window overlay,
+// say which keys it wants (all non-typing keys except Ctrl+Shift+... and Ctrl+, which stay Needle's, but with
+// copy/paste and Shift+PageUp/Down), remember where, take the keyboard, and draw soon.
+// hide(): close the panel or overlay and give the keyboard back to the page.
 static void show(const char *where) {
     if (S.where == where) return;
     hide();
@@ -909,6 +1027,8 @@ static void hide(void) {
 }
 
 /* ---------------------------------------------------------------- input */
+// typed(): anything typed jumps back to the bottom and drops the selection, then goes to the shell.
+// scroll(): move the view back (positive) or forward, kept between 0 and the scrollback's length.
 static void typed(const char *data, size_t n) {
     if (S.scrolled) { S.scrolled = 0; soon(); }
     S.picked = false;
@@ -923,6 +1043,8 @@ static void scroll(int n) {
     if (S.scrolled != before) soon();
 }
 
+// paste(): get the clipboard; Windows line breaks become one; "\n" becomes "\r" (what Enter sends). With bracketed
+// paste on, it's wrapped in ESC [200~ ... ESC [201~ and any ESC inside is dropped (so pasted text can't end it early).
 static void paste(void) {
     int n; char **r = call(&n, "clipboard", NULL);
     if (!r) return;
@@ -939,6 +1061,8 @@ static void paste(void) {
     free(b.s);
 }
 
+// copy(): put the selection on the clipboard and say how many letters (UTF-8 aware); nothing selected -> a hint.
+// key(): copy/paste/scroll keys are handled here; any other key becomes terminal bytes for the shell.
 static void copy(void) {
     Buf b = { 0 };
     picked_text(&b);
@@ -960,6 +1084,8 @@ static void key(const char *keys) {
     if (n > 0) typed(out, n);
 }
 
+// wheel(): 3 rows per notch. In a full-screen program it sends arrow keys instead (that's what less/vim expect);
+// otherwise it scrolls back through the history.
 static void wheel(double dy) {
     int steps = (int) lround(dy * 3);
     if (!steps) steps = dy > 0 ? 3 : dy < 0 ? -3 : 0;
@@ -969,6 +1095,8 @@ static void wheel(double dy) {
     } else scroll(steps);
 }
 
+// cell_at(): which row (over scrollback + screen) and column a mouse position is on.
+// mouse(): press starts a selection (and takes the keyboard), dragging extends it, a click without a drag clears it.
 static void cell_at(double x, double y, int *r, int *c) {
     int rr = (int) floor((y - PAD) / S.lh); if (rr < 0) rr = 0; if (rr > T.rows - 1) rr = T.rows - 1;
     int cc = (int) lround((x - PAD) / S.cw); if (cc < 0) cc = 0; if (cc > T.cols) cc = T.cols;
@@ -989,6 +1117,9 @@ static void mouse(const char *kind, double x, double y) {
 }
 
 /* ================================================================== COMMANDS */
+// THE COMMANDS (Ctrl+` etc.): toggle: no shell -> start one in the panel; hidden -> show the panel; full -> back to
+// the panel and the page; in the panel: the keyboard goes back and forth between it and the page.
+// full: switch between full window and panel. hide: hide (the shell keeps running). new: end the shell, start another.
 static void cmd_toggle(void) {
     if (!alive()) { start(); show(PANEL); }
     else if (!S.where) show(PANEL);
@@ -1013,6 +1144,7 @@ static const struct { const char *name, *about, *key; void (*fn)(void); } COMMAN
     { "new", "Ends the shell and starts a new one.", NULL, cmd_new },
 };
 
+// setting_changed(): forget the kept value; a new height resizes the panel; a new scrollback length resizes the history.
 static void setting_changed(const char *name, const char *value) {
     forget_setting(name);
     const char *base = strrchr(name, '.'); base = base ? base + 1 : name;
@@ -1022,6 +1154,9 @@ static void setting_changed(const char *name, const char *value) {
 }
 
 /* one line from Needle */
+// HOW handle() WORKS (one line from Needle): "run terminal:x" -> that command; "setting" -> setting_changed;
+// "panel-..." for the place it's shown -> size/key/text/wheel/mouse; an "ask" it never asked for -> answer at once
+// with "go/original/done" so Needle never waits; "bye" -> end the shell and exit.
 static void handle(Line *l) {
     if (l->n < 1) return;
     const char *k = l->w[0];
@@ -1047,10 +1182,12 @@ static void handle(Line *l) {
 }
 
 /* ================================================================== THE LOOP */
+// on_term(): when asked to stop (SIGTERM), only a flag is set; the loop sees it and ends cleanly.
 static volatile sig_atomic_t stopping;
 static void on_term(int s) { (void) s; stopping = 1; }
 
 /* --feed COLS ROWS: what comes in on stdin goes through the screen; the screen is printed (for tests) */
+// --feed mode (for tests): read bytes from stdin through the screen, then print each row and the cursor.
 static void feed_answer(const char *b, size_t n) { (void) b; (void) n; }
 static int feed_mode(int cols, int rows) {
     feeding = true; answer = feed_answer;
@@ -1072,6 +1209,11 @@ static int feed_mode(int cols, int rows) {
     return 0;
 }
 
+// HOW main() WORKS: UTF-8 locale (needed for letter widths) -> --feed? run that and stop -> its extension name ->
+// ignore broken pipes, catch SIGTERM, make stdin non-blocking -> an 80x24 screen to start -> tell Needle its four
+// commands and keys -> THE LOOP: handle queued lines first, then new lines (if a handler queued more, start over);
+// draw if a picture is due; wait (poll) for Needle, the shell, or the next picture; read whichever spoke.
+// If Needle goes away, hang up the shell and exit.
 int main(int argc, char **argv) {
     if (!setlocale(LC_CTYPE, "C.UTF-8")) setlocale(LC_CTYPE, "");    /* (wcwidth: how wide a letter is) */
     if (argc == 4 && !strcmp(argv[1], "--feed")) return feed_mode(atoi(argv[2]), atoi(argv[3]));

@@ -3,6 +3,9 @@
 # only), reads its screen with a small VNC client (raw pixels), writes each picture to its data folder and
 # tells Needle to show it; clicks, the wheel and keys in the panel go back to NetSurf as VNC events.
 # NetSurf's own log (-v) says every address it loads: each one goes in Needle's journal.
+# HOW THIS FILE FITS: a program extension (the bridge starts it). Two conversations at once, in one selector loop:
+# with Needle (tab-separated lines on stdin/stdout) and with NetSurf (its log on a pipe, its screen over VNC on a
+# local network port). Pictures go to Needle as files in this extension's data folder (NEEDLE_DATA).
 import os, re, selectors, shutil, socket, struct, subprocess, sys, time
 
 sel = selectors.DefaultSelector()
@@ -10,6 +13,7 @@ needle_in = sys.stdin.buffer.raw if hasattr(sys.stdin.buffer, "raw") else sys.st
 os.set_blocking(needle_in.fileno(), False)
 DATA = os.environ.get("NEEDLE_DATA", "/tmp")
 
+# The bridge's line format, and call() that doesn't wait (the answer goes to `then` later, like in lsp.py).
 def esc(w): return str(w).replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
 def unesc(w):
     out, i = [], 0
@@ -23,10 +27,15 @@ calls, call_n = {}, [0]
 def call(what, *args, then=None):
     call_n[0] += 1; cid = "n%d" % call_n[0]; calls[cid] = then; send("call", cid, what, *args)
 
+# cfg: settings (asked from Needle at start, updated when they change). state: the panel's size, whether it's shown,
+# and the address shown now.
 cfg = {"home": "about:welcome", "width": 640, "fps": 12}
 state = {"w": 0, "h": 0, "shown": False, "url": None}
 
 # ------------------------------------------------------------------ NetSurf and its VNC screen
+# HOW A Browser STARTS: run netsurf-fb drawing into a VNC screen of the panel's size, with its log (-v) on a pipe.
+# read_log(): each log line is checked: the VNC port it picked (then connect to it), every address it fetches (to the
+# journal), the address it navigated to (remembered).
 class Browser:
     def __init__(self, url, w, h):
         self.url, self.w, self.h = url, w, h
@@ -53,6 +62,10 @@ class Browser:
             if m and not m.group(1).startswith("resource:"): send("log", "NetSurf fetches " + m.group(1))
             m = re.search(r"browser_window_navigate: bw \S+ url (\S+)", text)
             if m: state["url"] = m.group(1)
+    # connect(): try for up to ~10 s to reach NetSurf's VNC port on this computer, then read it without waiting.
+    # out(): send bytes to VNC (if the socket is busy, send them waiting just this once).
+    # need(n): take n bytes from what VNC sent, or None if not all there yet.
+    # read_vnc(): read what came, then run step() as long as it can make progress.
     def connect(self):
         for _ in range(50):
             try: self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=0.2); break
@@ -75,6 +88,12 @@ class Browser:
         if not data: sel.unregister(self.sock); return
         self.inbuf += data
         while self.step(): pass
+    # HOW step() WORKS (the VNC "RFB" protocol, one stage at a time; returning False means "wait for more bytes"):
+    # version -> answer 3.8; security -> choose "none" (a password is refused); result -> say "shared";
+    # init -> read the screen size, make an empty picture of it, ask for 32-bit R G B X pixels and the "raw" encoding,
+    # and ask for the first full picture; run -> handle the server's messages: a screen update (copy each rectangle's
+    # rows into the picture, then ask for the next update), a colour map, a bell or clipboard text (skipped).
+    # An update is only used once ALL its bytes have arrived.
     def step(self):                                  # the RFB protocol, as a small state machine
         if self.stage == "version":
             if self.need(12) is None: return False
@@ -135,6 +154,11 @@ class Browser:
                 self.inbuf = self.inbuf[8 + n:]; return True
             self.inbuf = b""; return False
         return False
+    # request(): ask for the next screen picture (incremental = only what changed).
+    # show(): at most fps times a second and only if something changed: write the picture as a PPM file (dropping the X
+    # byte of each pixel), tell Needle to draw it in the "web" panel, and delete the picture from two frames ago (the
+    # one before may still be on screen).
+    # pointer()/key(): mouse and key events to VNC. stop(): end NetSurf (politely, then forced) and stop watching it.
     def request(self, incremental): self.out(struct.pack(">BBHHHH", 3, 1 if incremental else 0, 0, 0, self.fw, self.fh))
     def show(self):
         if not self.dirty or not self.fb: return
@@ -162,6 +186,8 @@ class Browser:
             except Exception: pass
 
 browser = None
+# open_page(): needs netsurf-fb; open the panel the first time (and say which keys it wants); NetSurf is restarted for
+# every address, at the panel's current size.
 def open_page(url):
     global browser
     if not shutil.which("netsurf-fb"): return send("say", "netsurf: install the netsurf-fb package first")
@@ -174,11 +200,17 @@ def open_page(url):
     browser = Browser(url, w, h)
 
 # keys NetSurf gets (X keysyms), and letters as they're typed
+# KEYS: Needle's key names -> the X key numbers VNC uses. MODS: the modifier keys, pressed around the key.
 KEYS = {"return": 0xff0d, "backspace": 0xff08, "tab": 0xff09, "escape": 0xff1b, "delete": 0xffff,
         "left": 0xff51, "up": 0xff52, "right": 0xff53, "down": 0xff54, "pageup": 0xff55, "pagedown": 0xff56,
         "home": 0xff50, "end": 0xff57, "f5": 0xffc2, "alt+left": 0xff51, "alt+right": 0xff53, "ctrl+l": 0x6c}
 MODS = {"alt": 0xffe9, "ctrl": 0xffe3, "shift": 0xffe1}
 
+# HOW handle() WORKS (one line from Needle): reply -> its waiting function; run netsurf:open -> open the given address
+# or ask for one; run netsurf:close -> stop and close the panel; setting -> remember (and resize for width);
+# panel-size -> if the size changed by more than 8 px, start NetSurf again at the new size; panel-mouse -> button
+# state and position to VNC; panel-wheel -> VNC's wheel buttons (4 up = 8, 5 down = 16); panel-key -> modifiers down,
+# the key, modifiers up; panel-text -> each letter as its key number; bye -> stop and exit.
 def handle(w):
     global browser
     if w[0] == "reply":
@@ -223,6 +255,7 @@ def handle(w):
         if browser: browser.stop()
         sys.exit(0)
 
+# fix(): a path becomes file://..., a bare "example.com" becomes https://example.com.
 def fix(url):
     url = url.strip()
     if url.startswith("/"): return "file://" + url
@@ -235,6 +268,8 @@ send("key", "ctrl+alt+n", "netsurf:open")
 for k in ("home", "width", "fps"): call("setting", "netsurf." + k, then=lambda r, k=k: cfg.__setitem__(k, r[1]) if r[0] == "ok" and len(r) > 1 and r[1] else None)
 
 inbuf = b""
+# from_needle(): read Needle's bytes, handle each whole line. THE LOOP below waits up to 50 ms for Needle, NetSurf's
+# log or its screen, then shows a new picture if one is due.
 def from_needle():
     global inbuf
     try: data = needle_in.read()

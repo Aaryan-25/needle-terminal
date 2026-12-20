@@ -13,6 +13,9 @@
  * All C does with an event is give it a name and pass it on. What a key *does* is decided in Lua, so every
  * key can be changed by an extension.
  */
+// HOW THIS FILE FITS: main.c is the only file with main(). It uses glass.c (window), canvas.c (picture),
+// door.c (gives Lua the `nc` table) and then hands every decision to lua/start.lua.
+// Order at start: read options -> start SDL -> find lua/ -> open window -> start Lua -> run start.lua -> loop.
 #include "needle.h"
 #include <signal.h>
 #include <stdio.h>
@@ -21,20 +24,32 @@
 #include <time.h>
 #include <unistd.h>
 
+// L is the one Lua "world" Needle runs in. Every send() below talks to it.
 static lua_State *L;
 static volatile sig_atomic_t stop_asked;   /* Ctrl+C / kill: the first asks Needle to quit, the second ends it at once */
 
+// Runs when Ctrl+C or `kill` reaches Needle. First time: only sets a flag; the main loop sees the flag
+// and asks Lua to quit politely. Second time: Lua didn't listen, so end at once (exit code 128 + signal,
+// the usual Unix way). Only a flag is set here because almost nothing is safe to do inside a signal handler.
 static void on_stop_signal(int sig) {
     if (stop_asked) _exit(128 + sig);       /* asked twice: Needle (or an extension) isn't listening, so it ends now */
     stop_asked = 1;
 }
 
+// A clock that only goes forward (MONOTONIC): changing the computer's time can't confuse timers.
 double now_seconds(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
 /* ------------------------------------------------------------------ calling Lua */
+// Used as Lua's "error handler": when Lua code fails, this adds the list of calls that led there.
 static int traceback(lua_State *L) { luaL_traceback(L, L, lua_tostring(L, 1), 1); return 1; }
 
 /* needle_event(kind, …) in Lua; returns what Lua returned (a number) or -1. Errors are printed, never fatal. */
+// HOW send() WORKS: `fmt` says what the extra values are, one letter each:
+// s = text, i = whole number, n = number with a fraction, b = yes/no.
+// Steps: put the error handler on Lua's stack -> find Lua's needle_event -> if it isn't a function,
+// give up (-1) -> push the kind -> push each extra value -> call it safely (pcall) -> read the answer.
+// n counts what was pushed (kind + extras); -n - 2 is where traceback sits on the stack.
+// If you change the stack order, the error handler position (-n - 2) must change too.
 static double send(const char *kind, const char *fmt, ...) {
     lua_pushcfunction(L, traceback);
     lua_getglobal(L, "needle_event");
@@ -57,6 +72,8 @@ static double send(const char *kind, const char *fmt, ...) {
 }
 
 /* ------------------------------------------------------------------ key names: "ctrl+shift+s", "return", "f5" */
+// Turns a key press into the text Lua sees: lower case, spaces become "-", and held modifiers in a
+// fixed order: ctrl+, alt+, super+, shift+. Key bindings in Lua must use this same order or they won't match.
 static void key_name(SDL_KeyboardEvent *k, char *out, int len) {
     const char *base = SDL_GetKeyName(k->key);
     char low[64]; int i = 0;
@@ -67,12 +84,17 @@ static void key_name(SDL_KeyboardEvent *k, char *out, int len) {
              (k->mod & SDL_KMOD_GUI) ? "super+" : "", (k->mod & SDL_KMOD_SHIFT) ? "shift+" : "", low);
 }
 
+// True for Ctrl/Shift/Alt/Super pressed alone. Those aren't sent as keys by themselves; they only appear
+// as part of a name like "ctrl+s".
 static bool only_modifier(SDL_Keycode k) {
     return k == SDLK_LCTRL || k == SDLK_RCTRL || k == SDLK_LSHIFT || k == SDLK_RSHIFT || k == SDLK_LALT ||
            k == SDLK_RALT || k == SDLK_LGUI || k == SDLK_RGUI;
 }
 
 /* ------------------------------------------------------------------ one event → Lua */
+// HOW handle() WORKS: one SDL event in, one named message to Lua out. Nothing is decided here.
+// d = pixel density: on a high-DPI screen SDL gives the mouse in "points", the canvas is in pixels,
+// so mouse positions are multiplied by d.
 static void handle(SDL_Event *e) {
     float d = WIN ? SDL_GetWindowPixelDensity(WIN) : 1;          /* mouse in window points → canvas pixels */
     char name[96];
@@ -106,6 +128,7 @@ static void handle(SDL_Event *e) {
     case SDL_EVENT_DROP_FILE: send("drop", "s", e->drop.data); break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: send("focus", "b", 1); break;
     case SDL_EVENT_WINDOW_FOCUS_LOST: send("focus", "b", 0); break;
+    // Window changed size or needs repainting: tell Lua and set WANT_DRAW so the loop draws again.
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: send("resized", "ii", (int) e->window.data1, (int) e->window.data2); WANT_DRAW = true; break;
     case SDL_EVENT_WINDOW_EXPOSED: WANT_DRAW = true; break;
     default: break;
@@ -113,6 +136,10 @@ static void handle(SDL_Event *e) {
 }
 
 /* ------------------------------------------------------------------ where lua/ is */
+// HOW find_data_dir() WORKS: looks for lua/start.lua in three places, in this order:
+// 1. the folder in NEEDLE_DATA (if set), 2. the folder the needle program is in (running from the source),
+// 3. ../share/needle/ next to it (after `make install`). The first that has it wins.
+// If none has it, "./" is used and start-up will fail with "couldn't start".
 static const char *find_data_dir(void) {
     static char dir[4096];
     const char *env = getenv("NEEDLE_DATA");
@@ -135,6 +162,12 @@ static const char *find_data_dir(void) {
 }
 
 /* ------------------------------------------------------------------ start */
+// HOW main() WORKS, step by step:
+// 1. read the options (--safe, --check, --test FILE) into `mode`.
+// 2. special case --host: run a walled Lua extension with no window, then stop.
+// 3. set up signals, SDL, the data folder, the window and the canvas.
+// 4. start Lua, give it `nc` (door_open), FILES, MODE and TEST_FILE, then run lua/start.lua.
+// 5. the loop, until Lua sets WANT_QUIT.
 int main(int argc, char **argv) {
     const char *mode = "normal", *test_file = NULL;
     for (int i = 1; i < argc; i++) {
@@ -147,6 +180,9 @@ int main(int argc, char **argv) {
     }
     /* needle --host FILE.lua: a Lua extension that asked for a wall runs here, in its own process, with no window:
        just Lua and sdk/lua/host.lua, talking to Needle through the bridge (stdin / stdout) */
+    // If the program is started as `needle --host FILE.lua`: build a bare Lua (no window, no door),
+    // point its package.path at the SDK folder, and run sdk/lua/host.lua with the file name.
+    // NEEDLE_SDK says where the SDK is (inside a wall the normal folders aren't visible); if unset, DATA/sdk.
     if (argc == 3 && !strcmp(argv[1], "--host")) {
         const char *sdk = getenv("NEEDLE_SDK");               /* (the bridge says where; inside a wall, lua/ isn't there) */
         char sdkdir[4200];
@@ -164,16 +200,20 @@ int main(int argc, char **argv) {
         if (lua_pcall(H, 1, 0, -3)) { fprintf(stderr, "%s\n", lua_tostring(H, -1)); return 1; }
         return 0;
     }
+    // headless = no real window (for --check and --test), so tests run on machines with no screen.
     bool headless = (!strcmp(mode, "check") || !strcmp(mode, "test")) && !getenv("NEEDLE_TEST_GPU");   /* NEEDLE_TEST_GPU=1: a real window */
     signal(SIGPIPE, SIG_IGN);                                   /* a program that ended can't take Needle with it */
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");              /* Needle handles Ctrl+C / kill itself (above) */
     struct sigaction sa = { 0 };
     sa.sa_handler = on_stop_signal;
     sigaction(SIGINT, &sa, NULL); sigaction(SIGTERM, &sa, NULL);
+    // For headless runs, SDL's "offscreen" driver gives a pretend window, unless the user picked a driver.
     if (headless && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "needle: can't start SDL: %s\n", SDL_GetError()); return 1; }
     DATA_DIR = find_data_dir();
 
+    // Use the GPU unless headless or NEEDLE_DRAW=plain. Window size: 1000x680 unless NEEDLE_SIZE gives "WxH";
+    // a badly written NEEDLE_SIZE falls back to the default, and sizes under 1 become 1.
     const char *draw = getenv("NEEDLE_DRAW");
     bool want_gpu = !headless && !(draw && !strcmp(draw, "plain"));
     int start_w = 1000, start_h = 680;
@@ -191,6 +231,7 @@ int main(int argc, char **argv) {
     L = luaL_newstate();
     luaL_openlibs(L);
     door_open(L);
+    // FILES for Lua: every command-line word except options starting with "--" and the file after --test.
     lua_createtable(L, argc, 0);
     for (int i = 1, n = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--test")) { i++; continue; }
@@ -210,6 +251,16 @@ int main(int argc, char **argv) {
     lua_pop(L, 1);
 
     /* the loop */
+    // HOW THE LOOP WORKS (once per round):
+    // 1. work out how long to sleep: 0 if something must be drawn, else until Lua's next tick (at most 0.5 s).
+    // 2. if Ctrl+C came, send "quit" once (stop_asked = 2 so it isn't sent again).
+    // 3. wait for an event (or the timeout), then handle every waiting event.
+    // 4. send "tick": Lua answers how many seconds until it wants the next one (no answer: 0.5 s).
+    //    While programs (extensions) run, tick at least every 16 ms so their output appears quickly.
+    // 5. draw if WANT_DRAW or WANT_FRAMES: resize the canvas to the window, clear the clip, Lua draws, glass shows.
+    //    Without a GPU, sleep so it's at most 60 pictures a second (the GPU paces itself).
+    // 6. else, if only the glass (shader) moves, show the same picture again.
+    // After the loop: tell Lua "bye", close Lua, the glass and SDL, and return EXIT_CODE.
     double last_frame = 0, next_tick = 0;
     while (!WANT_QUIT) {
         double t = now_seconds();

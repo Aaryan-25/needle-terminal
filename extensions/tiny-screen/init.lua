@@ -11,6 +11,9 @@
 local ext = ...
 
 -- ------------------------------------------------------------------ compact
+-- HOW COMPACT WORKS: check() compares the window width with tiny-screen.narrow. Only when that answer CHANGES: going
+-- narrow -> remember whether the file tree was shown and panels were open, then hide/minimise them; going wide ->
+-- bring back only what was shown before. Runs at start, now, and on every resize.
 local compact, was = false, {}
 local function check(w)
   w = w or nc.size()
@@ -35,6 +38,8 @@ needle.on("start", function() check() end)
 check()
 
 -- ------------------------------------------------------------------ mirror
+-- mirror = the running mirror program; dirty = something was drawn since the last picture sent.
+-- size(): tiny-screen.mirror_size "WxH" (default 128x64).
 local mirror, dirty, last_sent = nil, true, 0
 needle.after("draw", function() dirty = true end)
 
@@ -45,6 +50,8 @@ end
 
 -- what's on the screen, shrunk to w × h grey (each tiny pixel: the brightest of the pixels it covers, so thin
 -- letters don't vanish)
+-- HOW frame() WORKS: read the whole canvas; for each tiny pixel, look at a few of the big pixels it covers and keep
+-- the BRIGHTEST (as grey: 30% red + 60% green + 10% blue), so thin letters survive shrinking. Returns a PGM picture.
 local function frame(w, h)
   local sw, sh, px = nc.pixels()
   if sw == 0 then return nil end
@@ -68,6 +75,8 @@ local function frame(w, h)
   return "P5\n" .. w .. " " .. h .. "\n255\n" .. table.concat(out)
 end
 
+-- start_mirror(): stop the old one, start `sh -c <tiny-screen.mirror>` in this extension's folder (if set).
+-- Restarted when the mirror setting or its size changes.
 local function start_mirror()
   if mirror then mirror:close(); mirror = nil end
   local cmd = tostring(ext.get("mirror") or "")
@@ -78,6 +87,8 @@ local function start_mirror()
 end
 needle.on("setting.changed", function(name) if name == "tiny-screen.mirror" or name == "tiny-screen.mirror_size" then start_mirror() end end)
 
+-- Every 50 ms: pass on the mirror's complaints to the journal; if it ended, say so and forget it; otherwise, if
+-- something changed and enough time passed (tiny-screen.fps), send a new picture.
 needle.every(0.05, function()
   if not mirror then return end
   local alive, code = mirror:alive()

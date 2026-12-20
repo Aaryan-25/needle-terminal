@@ -15,11 +15,17 @@
  * and every value set with nc.glass_value(NAME, a [, b, c, d]) is there once declared: `uniform float NAME;` for
  * one number, vec2 / vec3 / vec4 for two to four (values are shared by all layers).
  */
+// HOW THIS FILE FITS: main.c calls glass_open once, then glass_show after each drawing. door.c gives Lua
+// nc.glass / nc.glass_value / the layer list, which call glass_layer, glass_value and glass_layers.
+// It only reads the canvas (CV, from canvas.c); it never draws on it.
 #include "needle.h"
 #include <GLES3/gl3.h>
 #include <stdio.h>
 #include <string.h>
 
+// Only one of `gl` (GPU way) or `ren` (plain way) is ever set; everything below checks which.
+// canvas_tex = the canvas copied to the GPU; vao/vbo = one rectangle covering the screen;
+// tex_w/tex_h = the size the screen texture was last made at; started = when the glass began (for u_time).
 static SDL_Window *win;
 static SDL_GLContext gl;              /* GPU way */
 static SDL_Renderer *ren;             /* PLAIN way */
@@ -28,6 +34,7 @@ static GLuint prog_plain, canvas_tex, vbo, vao;
 static int tex_w, tex_h;
 static double started;
 
+// The values extensions set with nc.glass_value: a name and 1 to 4 numbers, sent to every layer's shader.
 #define MAX_VALUES 64
 static struct { char name[48]; float v[4]; int n; } values[MAX_VALUES];
 static int nvalues;
@@ -44,6 +51,9 @@ static Layer layers[MAX_LAYERS];
 static int nlayers;
 
 /* u_flip: drawing into a layer's texture keeps the canvas's way up (top row first), like the canvas itself */
+// VERTEX: the tiny GPU program that places the full-screen rectangle and tells each pixel where it is (v_uv).
+// HEADER: put in front of every layer's shader, so extension writers don't have to declare these themselves.
+// PLAIN_GLASS: the "do nothing" shader: shows the picture as it is (also used for the final step to the screen).
 static const char *VERTEX =
     "#version 300 es\n"
     "in vec2 pos; out vec2 v_uv; uniform float u_flip;\n"
@@ -59,6 +69,8 @@ static const char *HEADER =
 static const char *PLAIN_GLASS = "void main() { color = texture(u_screen, v_uv); }\n";
 
 /* ------------------------------------------------------------------ shaders */
+// Compiles one GPU program part from two pieces of text (header + body). On failure: copy the GPU's error
+// message into `err` and return 0.
 static GLuint compile(GLenum kind, const char *a, const char *b, char *err, int errlen) {
     GLuint s = glCreateShader(kind);
     const char *parts[2] = { a, b ? b : "" };
@@ -69,6 +81,8 @@ static GLuint compile(GLenum kind, const char *a, const char *b, char *err, int 
     return s;
 }
 
+// Makes a full GPU program: compile the vertex part and the fragment part (HEADER + the extension's text),
+// join them (link), and return it. Any failure returns 0 with the reason in `err`, and cleans up.
 static GLuint link_glass(const char *fragment, char *err, int errlen) {
     GLuint v = compile(GL_VERTEX_SHADER, VERTEX, NULL, err, errlen);
     if (!v) return 0;
@@ -84,6 +98,7 @@ static GLuint link_glass(const char *fragment, char *err, int errlen) {
     return p;
 }
 
+// Smooth scaling, and no wrapping at the edges (a pixel past the edge repeats the edge, not the other side).
 static void texture_settings(void) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -92,6 +107,9 @@ static void texture_settings(void) {
 }
 
 /* ------------------------------------------------------------------ opening the window */
+// HOW start_gpu() WORKS: ask for OpenGL ES 3.0 -> make the context (no: fail) -> wait for the screen's refresh
+// (SwapInterval 1, so no tearing) -> build the plain glass (it must compile, or the GPU way is given up) ->
+// upload the full-screen rectangle -> make the canvas texture.
 static bool start_gpu(void) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
@@ -114,6 +132,8 @@ static bool start_gpu(void) {
     return true;
 }
 
+// HOW glass_open() WORKS: if the GPU is wanted, try a GPU window first; if anything fails, close it and say so.
+// Then (or if the GPU wasn't wanted) make a normal window with SDL's own 2D drawing. NULL if even that fails.
 SDL_Window *glass_open(const char *title, int w, int h, bool want_gpu) {
     started = now_seconds();
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -133,12 +153,18 @@ SDL_Window *glass_open(const char *title, int w, int h, bool want_gpu) {
 bool glass_gpu(void) { return gl != NULL; }
 
 /* ------------------------------------------------------------------ layers */
+// Gives back a layer's GPU program, and its two textures if they were made (w != 0 means they were).
 static void free_layer(Layer *l) {
     glDeleteProgram(l->prog);
     if (l->w) { glDeleteFramebuffers(2, l->fbo); glDeleteTextures(2, l->tex); }
 }
 
 /* glass_layer(name, fragment, order): add or change the layer called name; "" removes it. NULL = it worked. */
+// HOW glass_layer() WORKS: no GPU -> refuse. Name too long -> refuse. Find a layer with that name.
+// Empty shader -> remove that layer (slide the others down) and stop.
+// Otherwise compile the new shader; if it fails, return the error and keep the old layer as it was.
+// Existing layer -> swap in the new program and order. New layer -> add it (max 16).
+// Last, sort the layers by order (insertion sort: equal orders keep the order they were added in).
 const char *glass_layer(const char *name, const char *fragment, double order) {
     static char err[1024];
     if (!gl) return "no GPU here (Needle is drawing plain), so there is no glass";
@@ -169,6 +195,8 @@ const char *glass_layer(const char *name, const char *fragment, double order) {
     return NULL;
 }
 
+// Sets a named value: if the name exists, replace its numbers; else add it (max 64 names).
+// Note: it trusts n to be 1..4 (door.c checks this); more would write past the 4 places.
 const char *glass_value(const char *name, const float *v, int n) {
     if (strlen(name) >= sizeof values[0].name) return "the name is too long (47 letters at most)";
     for (int i = 0; i < nvalues; i++)
@@ -181,6 +209,9 @@ const char *glass_value(const char *name, const float *v, int n) {
 }
 
 /* (re)make a layer's two textures when the canvas size changed; they start black */
+// If the canvas is the same size as the layer's textures, nothing to do. Otherwise throw the old textures away
+// and make two new ones the canvas's size, each cleared to black, each attached to its own "framebuffer"
+// (a target the GPU can draw into). now = 0 starts the this-frame/last-frame swap again.
 static void size_layer(Layer *l) {
     if (l->w == CV.w && l->h == CV.h) return;
     if (l->w) { glDeleteFramebuffers(2, l->fbo); glDeleteTextures(2, l->tex); }
@@ -200,6 +231,9 @@ static void size_layer(Layer *l) {
 }
 
 /* one pass: `input` through `prog`, into the bound framebuffer */
+// HOW pass() WORKS: use the program -> the input picture goes on texture slot 0 (u_screen) -> if the shader uses
+// u_previous, last frame's picture goes on slot 1 (or the input, when there is none) -> set flip, size, time,
+// and every named value the shader declared (a value it didn't declare is skipped) -> draw the rectangle.
 static void pass(GLuint prog, GLuint input, GLuint previous, float flip) {
     glUseProgram(prog);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, input);
@@ -227,6 +261,11 @@ static void pass(GLuint prog, GLuint input, GLuint previous, float flip) {
 }
 
 /* ------------------------------------------------------------------ showing */
+// HOW glass_show() WORKS, GPU way: copy the canvas into canvas_tex (remake it if the size changed) -> for each
+// layer in order: make sure its textures fit, draw (input -> this frame's texture, with last frame's as
+// u_previous), the result becomes the next layer's input, and swap this/last frame -> finally draw the last
+// result to the screen with the plain glass and swap the window's picture.
+// Plain way (no GPU): (re)make an SDL texture if needed, copy the canvas in, draw it stretched to the window.
 void glass_show(void) {
     if (gl) {
         glBindTexture(GL_TEXTURE_2D, canvas_tex);
@@ -260,12 +299,14 @@ void glass_show(void) {
 }
 
 /* the glass's layers, in the order the canvas goes through them (for the menu) */
+// Fills in the layers' names and orders (at most `max`) for the menu, and returns how many.
 int glass_layers(const char **names, double *orders, int max) {
     int n = nlayers < max ? nlayers : max;
     for (int i = 0; i < n; i++) { names[i] = layers[i].name; orders[i] = layers[i].order; }
     return n;
 }
 
+// At the end: free the layers and the GPU context, or the plain texture and renderer.
 void glass_end(void) {
     if (gl) { for (int i = 0; i < nlayers; i++) free_layer(&layers[i]); SDL_GL_DestroyContext(gl); }
     if (tex_plain) SDL_DestroyTexture(tex_plain);

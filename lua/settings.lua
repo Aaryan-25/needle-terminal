@@ -19,12 +19,16 @@
 -- With no kind, it's guessed from the default: true/false → on/off, a number → number, "#…" → colour, else words.
 -- (A list of words as the kind, like { "mono", "colour" }, means "one of" those.)
 
+-- HOW THIS FILE FITS: start.lua calls settings.read() early (before look.lua needs the font settings).
+-- settings.list = every defined setting (name -> {kind, default, about, owner}).
+-- settings.saved = what settings.txt says (only the ones you changed). A value = saved if valid, else the default.
 local touch = require "touch"
 local journal = require "journal"
 
 local settings = { list = {}, saved = {} }
 local file = nc.config_dir .. "/settings.txt"
 
+-- parse(): text from a file -> true/false, a number, or the text itself.
 local function parse(v)
   if v == "true" then return true elseif v == "false" then return false end
   return tonumber(v) or v
@@ -35,6 +39,11 @@ settings.parse = parse
 local function is_colour(v) return type(v) == "string" and (v:match("^#%x%x%x$") or v:match("^#%x%x%x%x%x%x$") or v:match("^#%x%x%x%x%x%x%x%x$")) ~= nil end
 
 -- "whole number 1 to 120" → { type = "number", whole = true, min = 1, max = 120, text = "…" }; nil, why if it isn't a kind
+-- HOW kind() WORKS: turns the words describing a kind into a table the checker uses.
+-- Already a table -> use it. A list of words -> "one of" those. No kind -> guess from the default.
+-- Then by the words: on/off -> bool; "number"/"whole number" (with an optional "A to B" range; the smallest
+-- must come first) -> number; "one of a, b" (and maybe "a colour") -> choice; colour; key; file; folder; words.
+-- Anything else -> nil and why.
 function settings.kind(spec, default)
   if type(spec) == "table" and spec.type then return spec end
   if type(spec) == "table" then                         -- a list of words: one of them
@@ -77,6 +86,12 @@ function settings.kind(spec, default)
 end
 
 -- check(setting, value) → the value as it should be stored, or nil and why not
+-- HOW check() WORKS: no kind -> accept anything. Text is trimmed first. Then by kind:
+-- bool: true/on/yes or false/off/no. number: must be a number, whole if asked, inside the range if given.
+-- choice: one of the words (any capitals, stored as written in the kind), or a colour if allowed.
+-- colour: #rgb / #rrggbb / #rrggbbaa. key: only key letters, no "++", not starting with "+".
+-- file/folder: empty is fine; else (with ~ as home) it must exist and be the right type. words: one line.
+-- Returns the cleaned value, or nil + why.
 function settings.check(s, v)
   local k = s and s.kind
   if not k then return v end
@@ -124,6 +139,8 @@ end
 
 -- ------------------------------------------------------------------ saved values
 local warned = {}
+-- Reads settings.txt: each "name = value" line is kept as written; anything else (not blank, not "#")
+-- goes to the journal as unreadable, with its line number.
 function settings.read()
   local f = io.open(file, "r")
   if not f then return end
@@ -139,6 +156,7 @@ function settings.read()
   f:close()
 end
 
+-- Writes every saved value back, sorted by name, under a one-line explanation. Your "#" notes aren't kept.
 function settings.write()
   nc.make_folder(nc.config_dir)
   local f = io.open(file, "w")
@@ -155,6 +173,10 @@ end
 -- ------------------------------------------------------------------ defining, reading, changing
 -- define(name, default, about, kind [, owner, from_file]).
 -- A setting written in an extension.txt is "declared": the extension's code saying it again doesn't change it.
+-- HOW define() WORKS: if extension.txt already declared it and this is the code defining it again, keep
+-- extension.txt's version (note a different default in the journal). Otherwise work out the kind (a bad kind
+-- becomes "words", with an error), check the default against it (a bad default is noted but kept), store it.
+-- Returns the setting's current value.
 function settings.define(name, default, about, kind, owner, declared)
   local s = settings.list[name]
   if s and s.declared and not declared then
@@ -182,6 +204,8 @@ function settings.define(name, default, about, kind, owner, declared)
   return settings.get(name)
 end
 
+-- HOW get() WORKS: a saved value exists -> if the setting isn't defined (yet), return it parsed; if it passes
+-- check, return it; if not, warn once per bad value and fall through. -> the default.
 function settings.get(name)
   local v = settings.saved[name]
   local s = settings.list[name]
@@ -198,6 +222,9 @@ function settings.get(name)
 end
 
 -- set(name, value) → true, or nil and why. nil as the value puts it back to its default.
+-- HOW set() WORKS: check the name and that the value is one line -> nil means "back to default" -> else
+-- check it against its kind (a not-yet-defined setting gets parsed) -> save in memory and in the file ->
+-- tell everyone "setting.changed" with the value now in effect -> redraw.
 function settings.set(name, value)
   if type(name) ~= "string" or not name:match("^[%w_][%w_%.%-]*$") then return nil, "a setting's name is letters, digits, . - and _" end
   if value ~= nil and tostring(value):find("[\r\n]") then return nil, name .. " should be on one line" end
