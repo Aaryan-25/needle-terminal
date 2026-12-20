@@ -52,6 +52,8 @@ same name replaces it. They are:
 - **command-palette**: Ctrl+Shift+P runs any command by its name
 - **position**: line and column on the bottom line (a `power: limited` extension: a small example of one)
 - **crt**: the old Needle's CRT, two layers of the glass (`needle.glass(shader, order, part)`), presets in presets/
+- **terminal**: your shell in a panel at the bottom (Ctrl+\`) or over the whole window; a program in C, run with
+  no wall (it asks you once in the manager)
 - **lsp**: language servers, a Python program: marks, margin signs, hover, completion, definition
 - **litehtml**, **netsurf**: browsers (programs drawing a panel); **browse**: Ctrl+Alt+U, asks which
 - **map**: Mask's map on the right (Ctrl+Alt+I): what a file is, its Guix program and source (Ctrl+Alt+G), quick save (Ctrl+Alt+S)
@@ -594,6 +596,8 @@ Each idea Needle was planned with is now an extension, made the same way yours w
 - **pictures and documents**: `extensions/media` (replace `open`; `nc.picture`; a program for PDF and DOCX)
 - **a browser in a panel**: `extensions/litehtml` (C++) and `extensions/netsurf` (Python): programs drawing
   a panel with `picture`, getting its clicks and keys
+- **a program with no wall, in C**: `extensions/terminal` (`power: full`, `wall: no`; it speaks the bridge's
+  lines itself, with no SDK: `call`, `panel`, `draw`, `panel-keys`, `overlay`)
 - **errors from a language server**: `extensions/lsp` (Python): `mark`, `margin`, `ask` with choices, `doc=`
 - **a live view of your code's output**: `extensions/live` (a panel; on `doc.save`, or after a pause in typing)
 - **other scripts (Hindi, Arabic …)**: `extensions/languages` (`font:fallback`, `font:shape`, `font:glyphs`)

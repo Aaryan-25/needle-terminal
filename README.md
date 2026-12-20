@@ -78,7 +78,7 @@ line. The whole guide is [docs/EXTENSIONS.md](docs/EXTENSIONS.md), and it's insi
 needle.command("hello:date", "Types today's date.", function()
   needle.main.doc:insert(os.date("%d %B %Y"))
 end)
-needle.key("ctrl+alt+d", "hello:date")
+needle.key("ctrl+alt+t", "hello:date")      -- (Ctrl+Alt+T: no other extension has it)
 needle.after("doc.save", function(ok, doc) if ok then needle.say("saved " .. #doc.lines .. " lines") end end)
 ```
 
@@ -124,7 +124,20 @@ extensions/          what comes with Needle, each an ordinary extension:
 ├── panels/          the panel area on the right: tabs, resizing, minimising, a file beside the page
 ├── word-editing/    moving and deleting by words, double and triple click
 ├── command-palette/ Ctrl+Shift+P
-└── position/        line and column on the bottom line
+├── position/        line and column on the bottom line
+├── terminal/        your shell in a panel (terminal.c: a program in C, `make` builds it)
+├── crt/             the old Needle's CRT screen, as two layers of the glass (presets/)
+├── colours/         colouring code: keywords, quotes, comments, numbers
+├── format/          tidying code with its language's formatter
+├── languages/       other scripts: fonts for each, letters joined with HarfBuzz
+├── media/           pictures shown, PDF and DOCX opened through a converter
+├── live/            the live view on the right: your page's program, run
+├── lsp/             language servers (a Python program): errors, hover, completion, definition
+├── litehtml/        a small browser in a panel (C++)
+├── netsurf/         the NetSurf browser in a panel (Python)
+├── browse/          Ctrl+Alt+U: which browser opens a page
+├── map/             Mask's map on the right
+└── tiny-screen/     a compact layout for small screens
 docs/EXTENSIONS.md   the guide
 docs/REFERENCE.md    every function, touch point, call and line (made from Needle itself)
 PLANNED.md           the extensions planned next (your ideas), in order
