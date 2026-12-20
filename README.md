@@ -26,6 +26,8 @@ It comes with extensions, made the same way as yours and turned off the same way
 
 `needle --safe` starts with none of them: the bare notepad.
 
+**The guides** (also inside Needle: Ctrl+E → MAKE ONE): [using Needle](docs/USING.md) · [how it works inside](docs/HOW-IT-WORKS.md) · [the outside pieces](docs/PIECES.md) · [making extensions](docs/EXTENSIONS.md) · [the reference](docs/REFERENCE.md).
+
 ## Build and run (Linux)
 You need a C compiler, `make`, `pkg-config`, **SDL3** and the **OpenGL ES 3** headers. Lua 5.4 comes with it
 (in `vendor/lua`).
@@ -138,6 +140,9 @@ extensions/          what comes with Needle, each an ordinary extension:
 ├── browse/          Ctrl+Alt+U: which browser opens a page
 ├── map/             Mask's map on the right
 └── tiny-screen/     a compact layout for small screens
+docs/USING.md        using Needle: every key, the terminal, settings, when something goes wrong
+docs/HOW-IT-WORKS.md how it works inside, in plain words
+docs/PIECES.md       every piece someone else made, and what uses it
 docs/EXTENSIONS.md   the guide
 docs/REFERENCE.md    every function, touch point, call and line (made from Needle itself)
 PLANNED.md           the extensions planned next (your ideas), in order

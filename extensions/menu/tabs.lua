@@ -379,13 +379,15 @@ end
 tabs[4] = B
 
 -- ================================================================== 5 MAKE ONE
-local M = { title = "MAKE ONE", keys = "Enter makes it (or opens that part of the guide on the page)" }
+local M = { title = "MAKE ONE", keys = "Enter makes it (or opens that part of the guides on the page): using, inside, pieces, the guide, the reference" }
 local guide_cache
 local function guide()
   if guide_cache then return guide_cache end
   guide_cache = {}
-  -- the guide (with examples), then the reference (every piece, made from Needle itself)
-  for _, doc in ipairs { { "EXTENSIONS.md", "" }, { "REFERENCE.md", "reference: " } } do
+  -- using Needle, how it works inside, its outside pieces; then the guide to making extensions (with examples),
+  -- then the reference (every piece, made from Needle itself)
+  for _, doc in ipairs { { "USING.md", "using: " }, { "HOW-IT-WORKS.md", "inside: " }, { "PIECES.md", "pieces: " },
+                         { "EXTENSIONS.md", "" }, { "REFERENCE.md", "reference: " } } do
     local f = io.open(nc.data_dir .. "/docs/" .. doc[1], "r")
     if f then
       local section, n = nil, 0
