@@ -25,6 +25,11 @@ uint32_t color_parse(const char *hex) {
         size_t n = strlen(hex + 1);
         if (n == 6) sscanf(hex + 1, "%2x%2x%2x", &r, &g, &b);
         else if (n == 8) sscanf(hex + 1, "%2x%2x%2x%2x", &r, &g, &b, &a);
+        else if (n == 3 || n == 4) {          /* short form "#f00" / "#f00c": each digit doubled (f -> ff) */
+            unsigned d[4] = { 15, 15, 15, 15 };
+            for (size_t i = 0; i < n; i++) sscanf((char[]){ hex[1 + i], 0 }, "%1x", &d[i]);
+            r = d[0] * 17, g = d[1] * 17, b = d[2] * 17, a = d[3] * 17;
+        }
     }
     return rgba(r, g, b, a);
 }

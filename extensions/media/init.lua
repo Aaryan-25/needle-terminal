@@ -12,6 +12,7 @@
 
 -- HOW THIS FILE FITS: replaces the "open" touch point (basics.lua): for picture/PDF/document/audio-video endings it
 -- does its own thing; everything else goes to the usual open. Pictures show in a panel (panels extension).
+local players = {}   -- players started for audio/video, kept so they aren't stopped when cleaned up
 local ext = ...
 local cache = nc.config_dir .. "/data/media"
 local PICTURES = { png = 1, jpg = 1, jpeg = 1, gif = 1, bmp = 1, tga = 1, psd = 1, pgm = 1, ppm = 1, pnm = 1 }
@@ -214,7 +215,8 @@ needle.replace("open", function(original, path)
   if DOCS[e] and nc.info(path) then open_doc(path) return nil end
   if PLAYED[e] and nc.info(path) then
     if not has("xdg-open") then needle.say("Needle has no sound; install xdg-utils to open it in your player", 8) return nil end
-    nc.run({ "xdg-open", path })
+    -- keep the handle: if it were thrown away, cleaning it up later would stop the player mid-song
+    players[#players + 1] = nc.run({ "xdg-open", path })
     needle.say("Opened " .. path:match("[^/]+$") .. " in your player")
     return nil
   end
